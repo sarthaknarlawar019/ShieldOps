@@ -1,0 +1,28 @@
+rules:
+  - id: shieldops.javascript.interpolated-sql
+    languages: [javascript, typescript]
+    message: Interpolating values into SQL can let input change the query structure when executed.
+    severity: ERROR
+    metadata:
+      title: Potential SQL injection in a template literal
+      remediation: Use your database driver's parameter placeholders and pass values separately. Never quote the placeholders.
+      example: "db.query('SELECT * FROM users WHERE username = ?', [username])"
+    patterns:
+      - pattern: $SQL
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '(?is)^`\s*(?:select|insert\s+into|update|delete\s+from|replace\s+into|with)\b[^`]*\$\{'
+  - id: shieldops.javascript.dynamic-evaluation
+    languages: [javascript, typescript]
+    message: Review dynamic JavaScript evaluation. Prefer explicit parsing or a fixed operation map.
+    severity: ERROR
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+  - id: shieldops.python.dynamic-evaluation
+    languages: [python]
+    message: Review dynamic Python evaluation. Prefer explicit parsing or a fixed operation map.
+    severity: ERROR
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)

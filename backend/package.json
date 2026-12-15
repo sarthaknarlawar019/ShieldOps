@@ -1,0 +1,24 @@
+{
+  "name": "backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=../.env --env-file-if-exists=.env src/server.js",
+    "worker": "node --env-file-if-exists=../.env --env-file-if-exists=.env src/worker.js",
+    "lint": "eslint src",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@typescript-eslint/parser": "^8.75.0",
+    "bullmq": "^5.65.0",
+    "eslint": "^9.39.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.2.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.0.0",
+    "pdfkit": "^0.17.2",
+    "typescript": "^5.9.3",
+    "zod": "^4.1.0"
+  }
+}

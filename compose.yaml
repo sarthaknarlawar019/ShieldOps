@@ -1,0 +1,123 @@
+services:
+  frontend:
+    build: { context: ., target: frontend }
+    restart: unless-stopped
+    ports: ['127.0.0.1:${DOCKER_WEB_PORT:-8080}:8080']
+    networks: [web, app]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      retries: 10
+    read_only: true
+    tmpfs: ['/tmp:size=32m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    volumes: [mongo-data:/data/db]
+    networks: [data]
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    volumes: [redis-data:/data]
+    networks: [data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  api:
+    build: { context: ., target: api }
+    restart: unless-stopped
+    environment:
+      API_HOST: 0.0.0.0
+      MONGO_URL: mongodb://mongo:27017/shieldops
+      REDIS_HOST: redis
+      OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@shieldops.local}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      SIGNUP_MODE: ${SIGNUP_MODE:-}
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      SECURE_COOKIES: ${SECURE_COOKIES:-false}
+      SCOUT_ENABLED: ${SCOUT_ENABLED:-false}
+      SONAR_ENABLED: ${SONAR_ENABLED:-false}
+      SONAR_REPOSITORY: ${SONAR_REPOSITORY:-}
+    networks: [app, data]
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3001/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  worker:
+    build: { context: ., target: worker }
+    restart: unless-stopped
+    environment:
+      MONGO_URL: mongodb://mongo:27017/shieldops
+      REDIS_HOST: redis
+      SOURCE_DIR: /repositories
+      SHIELDOPS_GITHUB_REPOSITORY_ID: ${SHIELDOPS_GITHUB_REPOSITORY_ID:-}
+      SHIELDOPS_GITHUB_TOKEN: ${SHIELDOPS_GITHUB_TOKEN:-}
+      OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@shieldops.local}
+      SONAR_OWNER: ${SONAR_OWNER:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:${DOCKER_WEB_PORT:-8080}}
+      WORKER_HEARTBEAT: /tmp/shieldops-worker.ready
+      SCOUT_ENABLED: ${SCOUT_ENABLED:-false}
+      DOCKER_SCOUT_HUB_USER: ${DOCKER_SCOUT_HUB_USER:-}
+      DOCKER_SCOUT_HUB_PASSWORD: ${DOCKER_SCOUT_HUB_PASSWORD:-}
+      SONAR_ENABLED: ${SONAR_ENABLED:-false}
+      SONAR_HOST_URL: ${SONAR_HOST_URL:-}
+      SONAR_TOKEN: ${SONAR_TOKEN:-}
+      SONAR_PROJECT_KEY: ${SONAR_PROJECT_KEY:-}
+      SONAR_REPOSITORY: ${SONAR_REPOSITORY:-}
+    volumes:
+      - trivy-cache:/home/node/.cache/trivy
+      - type: bind
+        source: ./repositories
+        target: /repositories
+        read_only: true
+    networks: [data, egress]
+    depends_on:
+      mongo: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "try { const time = require('node:fs').statSync(process.env.WORKER_HEARTBEAT).mtimeMs; process.exit(Date.now() - time < 25000 ? 0 : 1) } catch { process.exit(1) }"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    read_only: true
+    tmpfs: ['/tmp:size=1536m,mode=1777']
+    cpus: 2
+    mem_limit: 3g
+    pids_limit: 192
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+
+networks:
+  app: { internal: true }
+  data: { internal: true }
+  web: {}
+  egress: {}
+
+volumes:
+  mongo-data: {}
+  redis-data: {}
+  trivy-cache: {}

@@ -1,0 +1,10 @@
+services:
+  mongo:
+    ports: ['127.0.0.1:${DEV_MONGO_PORT:-27018}:27017']
+    networks: [data, web]
+  redis:
+    ports: ['127.0.0.1:${DEV_REDIS_PORT:-6379}:6379']
+    networks: [data, web]
+  worker:
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:${SHIELDOPS_PORT:-3001}}

@@ -1,0 +1,22 @@
+title = "ShieldOps credential checks"
+[extend]
+useDefault = true
+
+[[rules]]
+id = "shieldops-credential-assignment"
+description = "Literal credential assigned in configuration"
+regex = '''(?im)\b(?:[a-z0-9]+[_-]?)?(?:password|passwd|pwd|api[_-]?key|access[_-]?token|auth[_-]?(?:token|secret)|jwt[_-]?secret|client[_-]?secret)["']?[ \t]*(?:=|:)[ \t]*["']([^"'\r\n]{6,256})["']'''
+secretGroup = 1
+[[rules.allowlists]]
+paths = ['''(?i)(?:^|/)(?:docs?|__fixtures__|fixtures)/|\.mdx?$''']
+regexes = ['''(?i)^(?:\s*|\$.*|process\.env\..*|<.*>|[x*]+|password|changeme|replace[-_ ]?me|your[-_ ].*|example|placeholder|redacted)$''']
+
+[[rules]]
+id = "shieldops-config-credential"
+description = "Unquoted credential in configuration"
+regex = '''(?im)^[ \t]*(?:[a-z0-9]+[_-]?)?(?:password|passwd|pwd|api[_-]?key|access[_-]?token|auth[_-]?secret|jwt[_-]?secret|client[_-]?secret)[ \t]*[=:][ \t]*([a-z0-9_!@%+./=-]{6,256})[ \t]*\r?$'''
+path = '''(?i)(?:\.env(?:\..*)?|\.(?:ya?ml|properties|ini|toml|conf))$'''
+secretGroup = 1
+[[rules.allowlists]]
+paths = ['''(?i)(?:^|/)(?:docs?|__fixtures__|fixtures)/|\.example$''']
+regexes = ['''(?i)^(?:process\.env\..*|[x*]+|password|changeme|replace[-_]?me|your[-_].*|example|placeholder|redacted)$''']

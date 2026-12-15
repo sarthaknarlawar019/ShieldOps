@@ -1,0 +1,39 @@
+name: shieldops-check
+services:
+  mongo:
+    image: mongo:8.0
+    tmpfs: [/data/db]
+    healthcheck:
+      test: [CMD, mongosh, --quiet, --eval, 'quit(db.adminCommand({ping:1}).ok === 1 ? 0 : 1)']
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  redis:
+    image: redis:7.4-alpine
+  frontend:
+    image: shieldops-frontend
+    ports: ['127.0.0.1:39183:8080']
+    depends_on: [api]
+  api:
+    image: shieldops-api
+    volumes: ['../src:/app/backend/src:ro']
+    environment:
+      API_HOST: 0.0.0.0
+      MONGO_URL: mongodb://mongo:27017/check
+      REDIS_HOST: redis
+      OPERATOR_PASSWORD: ${CHECK_KEY:?test key required}
+      JWT_SECRET: test-only-${CHECK_KEY}
+      SIGNUP_MODE: open
+    depends_on: [mongo, redis]
+    restart: on-failure:3
+  worker:
+    image: shieldops-worker
+    volumes:
+      - ../src:/app/backend/src:ro
+      - ${CHECK_DIR:?temporary fixture directory required}:/repositories:ro
+    environment:
+      SOURCE_DIR: /repositories
+      MONGO_URL: mongodb://mongo:27017/check
+      REDIS_HOST: redis
+    depends_on: [mongo, redis]
+    restart: on-failure:3
