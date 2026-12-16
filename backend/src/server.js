@@ -11,7 +11,7 @@ import { z } from 'zod'
 import { mountAuth } from './auth.js'
 import { config, connectDatabase } from './config.js'
 import { assess, describeImageOverlap, severities, tools } from './findings.js'
-import { overview, scanSummary, currentFindings, counts, remediationState } from './metrics.js'
+import { overview, scanSummary, currentFindings, counts, remediationState, progress } from './metrics.js'
 import { initializeRepositories, Report, Repository, Review, Scan, User } from './models.js'
 import { dependencyHealth, inspectRepository, jobOptions, reportQueue, scanQueue } from './queue.js'
 import { reportFormats } from './report.js'
@@ -177,7 +177,8 @@ api.get('/scans/:id', async (req, res) => {
   const scan = await Scan.findOne({ _id: req.params.id, repository: res.locals.scope }).select('+findings').lean().orFail()
   const [repository, reviews] = await Promise.all([Repository.findOne({ _id: scan.repository, ...res.locals.ownership }).lean().orFail(), Review.find({ repository: scan.repository }).lean()])
   const current = (await currentFindings([scan.repository])).get(String(scan.repository))
-  const assessment = { ...assess(scan.findings, repository.threshold), ...scanSummary(scan, repository.threshold, reviews, current) }
+  const assessment = { ...assess(scan.findings, repository.threshold), ...scanSummary(scan, repository.threshold, reviews, current),
+    remediation: progress(current, reviews) }
   const localReport = scan.posture || (['completed','partial','failed'].includes(scan.status)
     ? { ...posture(scan, repository.threshold, reviews, current), reconstructed: true } : undefined)
   res.json({ ...scan, posture: localReport, ...reviewData(scan.findings, reviews, repository.threshold, current), repository, assessment })

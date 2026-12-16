@@ -52,6 +52,8 @@ services:
       SIGNUP_MODE: ${SIGNUP_MODE:-}
       SIGNUP_CODE: ${SIGNUP_CODE:-}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
+      # Only expose the eligible registration ID to the API. The token stays on the worker.
+      PUBLISH_READY_ID: "${SHIELDOPS_GITHUB_PUBLISH_TOKEN:+${SHIELDOPS_GITHUB_PUBLISH_ID:-}}"
       SCOUT_ENABLED: ${SCOUT_ENABLED:-false}
       SONAR_ENABLED: ${SONAR_ENABLED:-false}
       SONAR_REPOSITORY: ${SONAR_REPOSITORY:-}

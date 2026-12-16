@@ -35,11 +35,13 @@ async function describe(plan, repo) {
   const { id, state, action, error, backup, backedUpAt, changes, commits, files, rewritten, publishedAt, verification, branch, revision } = plan
   const output = { id, state, action, error, backup, backedUpAt, changes, commits, files, rewritten, publishedAt, verification,
     repository: repo.name, source: repo.source, branch, revision }
+  if (state === 'cleaned' && repo.kind === 'github' && process.env.PUBLISH_READY_ID !== undefined &&
+      process.env.PUBLISH_READY_ID !== String(repo._id)) output.needsPublishSetup = String(repo._id)
   if (state === 'verifying' && verification) {
     const scan = await Scan.findOne({ _id: verification, repository: repo._id }).select('+findings').lean().orFail()
     output.progress = scan.progress
     if (['completed','partial','failed','canceled'].includes(scan.status)) {
-      const fixed = scan.status === 'completed' && scan.revision === rewritten &&
+      const fixed = ['completed','partial'].includes(scan.status) && scan.revision === rewritten &&
         scan.results.some(r => r.tool === 'gitleaks' && ['PASSED','FINDINGS'].includes(r.status)) &&
         scan.findings.some(f => f.fingerprint === plan.fingerprint && f.state === 'fixed' && f.newlyResolved)
       const verified = fixed && await Review.exists({ repository: repo._id, action: 'approve', fingerprint: plan.fingerprint, verifiedScan: scan._id })
@@ -56,15 +58,27 @@ async function describe(plan, repo) {
 export function mountCleanup(api) {
   const path = '/scans/:id/findings/:fingerprint/cleanup'
   async function handle(req, res) {
-    const { id, fingerprint } = req.params
+    const { id: requested, fingerprint } = req.params
+    if (!/^[a-f0-9]{64}$/.test(fingerprint)) return res.status(404).json({ error: 'Invalid finding.' })
     const input = req.method === 'POST' ? inputSchema.parse(req.body) : null
-    const source = await Scan.findOne({ _id: id, repository: res.locals.scope }).select('repository').lean().orFail()
+    const source = await Scan.findOne({ _id: requested, repository: res.locals.scope }).select('repository').lean().orFail()
     return withRepositoryWrite(source.repository, async () => {
       const repo = await Repository.findOne({ _id: source.repository, ...res.locals.ownership, deletingAt: null }).lean().orFail()
-      const scan = await Scan.findOne({ _id: id, repository: repo._id }).select('+findings +cleanupPlan').lean().orFail()
+      const scan = await Scan.findOne({ _id: requested, repository: repo._id }).select('+findings').lean().orFail()
       const row = scan.findings.find(f => f.fingerprint === fingerprint && f.scanner === 'gitleaks' && f.exposure === 'history' && f.state !== 'fixed')
       if (!row) return res.status(404).json({ error: 'History-only finding required.' })
-      let plan = scan.cleanupPlan?.[fingerprint]
+      // Rescanning an unchanged tip creates a new scan ID. Resume the most
+      // advanced matching operation, including when older scans have backups.
+      const field = planField(fingerprint)
+      const saved = await Scan.findOne({
+        repository: repo._id, revision: scan.revision,
+        [field + '.source']: repo.source, [field + '.branch']: scan.inventory?.branch,
+        [field + '.revision']: scan.revision, [field + '.commit']: row.commit,
+        [field + '.path']: row.path, [field + '.fingerprint']: fingerprint,
+      }).sort({ [field + '.publishedAt']: -1, [field + '.approvedAt']: -1,
+        [field + '.backedUpAt']: -1, [field + '.startedAt']: -1 }).select('+cleanupPlan').lean()
+      const id = saved ? String(saved._id) : requested
+      let plan = saved?.cleanupPlan?.[fingerprint]
       if (!plan) {
         plan = { id: randomUUID(), fingerprint, branch: scan.inventory?.branch, revision: scan.revision, source: repo.source,
           state: 'ready', path: row.path, commit: row.commit }
@@ -94,7 +108,6 @@ export function mountCleanup(api) {
         plan.publishApprovedAt = new Date()
       }
       const jobId = randomUUID()
-      const field = planField(fingerprint)
       Object.assign(plan, { action, jobId, startedAt: new Date(), error: null })
       await Scan.updateOne({ _id: id }, { $set: { [field]: plan } })
       try {
@@ -136,7 +149,10 @@ export async function runCleanup(job) {
     if (plan.state === 'published' || action === 'rescan') {
       plan.state = 'published'
       await save()
-      const next = await Scan.create({ repository: repo._id, tools: ['gitleaks'], status: 'queued', progress: 0,
+      // The rewrite preserves the tree. Include the mandatory checks for it,
+      // leaving optional integrations out of this automatic rescan.
+      const required = (scan.inventory?.plan || []).filter(item => item.level === 'Required').map(item => item.tool)
+      const next = await Scan.create({ repository: repo._id, tools: [...new Set(['gitleaks', ...required])], status: 'queued', progress: 0,
         cleanup: { fingerprint, revision: plan.rewritten, backup: plan.backup, approvedAt: plan.approvedAt, rotated: plan.rotated, commit: plan.commit, branch: plan.branch } })
       try {
         await scanQueue.add('scan', { id: next.id, owner, ownerId }, { ...jobOptions, jobId: next.id, attempts: 2 })

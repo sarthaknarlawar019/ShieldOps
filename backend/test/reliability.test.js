@@ -6,7 +6,26 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitChanges, parseLeakReport, parseSbom, run } from '../src/scanners.js'
 import { compareFindings, parseFindings } from '../src/findings.js'
-import { scanSummary } from '../src/metrics.js'
+import { progress, scanSummary } from '../src/metrics.js'
+
+test('clean history counts stay zero while verification separately controls progress and deployment', () => {
+  const row = { fingerprint: 'one', scanner: 'gitleaks', commit: 'a'.repeat(40), severity: 'HIGH', exposure: 'history', state: 'removed' }
+  const review = { action: 'approve', fingerprint: row.fingerprint }
+  const scan = { status: 'completed', inventory: { plan: [{ tool: 'gitleaks', level: 'Required' }] },
+    results: [{ tool: 'gitleaks', status: 'PASSED', count: 0 }], findings: compareFindings([row], []) }
+  const before = scanSummary(scan, 'HIGH', [review])
+  assert.equal(before.exposure.prior, 1)
+  assert.equal(before.exposure.historical, 0)
+  assert.equal(before.canDeploy, false)
+  assert.deepEqual(progress(scan.findings, [review]), { verified: 0, pending: 1, fixed: 0 })
+  review.verifiedScan = 'verified'
+  scan.findings = compareFindings([{ ...row, state: 'fixed', exposure: 'resolved' }], [])
+  const after = scanSummary(scan, 'HIGH', [review])
+  assert.equal(after.exposure.current + after.exposure.historical + after.exposure.prior, 0)
+  assert.equal(after.canDeploy, true)
+  assert.deepEqual(progress(scan.findings, [review]), { verified: 1, pending: 0, fixed: 0 })
+  assert.equal(progress(compareFindings(scan.findings, [row]), [review]).verified, 0)
+})
 
 test('Gitleaks accepts only complete reports and consistent exit codes', () => {
   assert.deepEqual(parseLeakReport('[]', 0), [])

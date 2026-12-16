@@ -23,7 +23,7 @@ export interface ScanDetails extends Omit<Scan, 'repository'> {
   issues: { fingerprint: string; score: number; reasons: string[]; members: string[]; links: string[] }[]; aiEnabled: boolean;
   repository: Repository; findings: Finding[]; reviews: Review[];
   posture?: { order?: { fingerprint: string; confidence: string; evidence: string[] }[]; reconstructed?: boolean; summary: string; recommendations: string[]; coverage: string[]; createdAt: string };
-  assessment: { canDeploy: boolean; exposure?: { current: number; historical: number; removed: number; unknown: number }; readiness: string; reasons: string[]; summary: { tool: string; status: string; level: string; reason?: string }[]; gate: string; maximumCvss: number | null; counts: Record<string, number> };
+  assessment: { remediation?: { verified: number; pending: number }; canDeploy: boolean; exposure?: { prior?: number; current: number; historical: number; removed: number; unknown: number }; readiness: string; reasons: string[]; summary: { tool: string; status: string; level: string; reason?: string }[]; gate: string; maximumCvss: number | null; counts: Record<string, number> };
 }
 export interface Report { _id: string; scan: string; format: string; status: string; createdAt: string; error?: string }
 export interface Component {

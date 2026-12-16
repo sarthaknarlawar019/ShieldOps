@@ -1,4 +1,6 @@
 import { CleanHistory } from './CleanHistory'
+import { ScanOutcome } from './ScanOutcome'
+import { HistoricalCleanupDemo } from './HistoricalCleanupDemo'
 import Posture from './Posture'
 import { ApplyPatch } from './ApplyPatch'
 import { Assistant } from './Assistant'
@@ -77,7 +79,9 @@ export function FindingReview({ scan, finding }: { scan: Pick<ScanDetails, '_id'
     <div className="finding-details"><dl>{scan.repository && <div><dt>Repository</dt><dd>{scan.repository.name}</dd></div>}<div><dt>File</dt><dd>{location(finding)}</dd></div><div><dt>Finding ID</dt><dd className="fingerprint">{finding.fingerprint}</dd></div><div><dt>Scanner</dt><dd>{labels[finding.scanner] || finding.scanner}</dd></div><div><dt>CVSS v3</dt><dd>{finding.score ?? 'Unavailable'}</dd></div></dl>
     {finding.scannedRevision && <p>Last scanned commit <code className="fingerprint">{finding.scannedRevision}</code></p>}
     {finding.exposure && <div><Badge>{exposureLabels[finding.exposure]}</Badge> {finding.commit && <code className="fingerprint">{finding.commit}</code>}</div>}
-    {secret && finding.exposure === 'history' && finding.state !== 'fixed' && <CleanHistory scan={scan._id} finding={finding}/>}
+    {secret && finding.exposure === 'history' && finding.state !== 'fixed' && <CleanHistory scan={scan._id} finding={finding} verifiedScan={approval?.status === 'VERIFIED' ? approval.verifiedScan : undefined}/>}
+    {finding.scanner === 'gitleaks' && finding.exposure === 'history' && finding.state !== 'fixed' &&
+      <HistoricalCleanupDemo key={finding.fingerprint}/>}
     {finding.removedFromSource && <p>Removed from the scanned source. Credential rotation still requires review.</p>}
     {finding.evidence && <p>{finding.evidence}</p>}{finding.snippet && <pre>{finding.snippet}</pre>}
     {finding.explanation && <p>{finding.explanation}</p>}
@@ -172,7 +176,7 @@ function Findings({ scan, category }: { scan: Pick<ScanDetails, '_id' | 'reviews
     {historyCount > 0 && <label>Finding scope<select value={scope} onChange={event => { setScope(event.target.value); setSelected(''); setPage(0) }}>
       <option value="all">All findings</option>
       <option value="source">Exclude historical credentials</option>
-      <option value="historical">Historical credentials ({historyCount})</option>
+      <option value="historical">History and prior evidence ({historyCount})</option>
     </select></label>}
     <label className="confirm"><input type="checkbox" checked={onlyOpen} onChange={(event) => { setOnlyOpen(event.target.checked); setSelected(''); setPage(0) }} /> Show unresolved findings only</label>
     <label className="confirm"><input type="checkbox" checked={grouped} onChange={event => { setGrouped(event.target.checked); setPage(0) }} /> Group related reports and rank open issues by risk</label>
@@ -180,7 +184,11 @@ function Findings({ scan, category }: { scan: Pick<ScanDetails, '_id' | 'reviews
     <Panel title={grouped ? 'Prioritized issues' : 'Findings'} description={`${visible.length} rows from ${filtered.length} observations`} action={<div className="search-field"><Search size={16} /><input aria-label="Filter findings" placeholder="Filter findings" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); setSelected('') }} /></div>}>
       {filtered.length ? <><DataTable columns={['Finding', 'Risk', 'Severity', 'Location', 'Lifecycle', 'Verification', 'Review status', 'Details']}>
         {visible.slice(currentPage * 25, (currentPage + 1) * 25).map((item) => <tr key={item.fingerprint}><td><strong>{item.title}</strong><small>{labels[item.scanner]} · {item.rule}</small>{item.exposure && <Badge>{exposureLabels[item.exposure]}</Badge>}</td><td>{issueById.get(item.fingerprint)?.score ?? '-'}{(issueById.get(item.fingerprint)?.members.length || 0) > 1 && <small>{issueById.get(item.fingerprint)?.members.length} reports</small>}</td><td><Badge>{item.severity}</Badge></td><td>{location(item)}</td><td><Badge>{item.state === 'fixed' ? 'Fixed' : item.removedFromSource ? 'Removed from source' : 'Open / ' + item.state}</Badge></td>
-          <td>{scan.reviews.find(r => r.fingerprint === item.fingerprint && r.action === 'approve')?.status || '-'}</td>
+          <td>{scan.reviews.find(r => r.fingerprint === item.fingerprint && r.action === 'approve')?.status || '-'}
+            {item.scanner === 'gitleaks' && item.exposure === 'history' && item.state !== 'fixed' &&
+              <div><CleanHistory inline scan={item.scanId || scan._id} finding={item}
+                verifiedScan={scan.reviews.find(r => r.fingerprint === item.fingerprint && r.action === 'approve' && r.status === 'VERIFIED')?.verifiedScan}/></div>}
+          </td>
           <td>{scan.reviews.find((review) => review.fingerprint === item.fingerprint && review.action === 'triage')?.decision || 'open'}</td><td><button className="text-button" aria-pressed={selected === item.fingerprint} onClick={() => { setSelected(selected === item.fingerprint ? '' : item.fingerprint); requestAnimationFrame(() => details.current?.focus()) }}>{selected === item.fingerprint ? 'Hide' : 'View'}</button></td></tr>)}
       </DataTable>{pages > 1 && <div className="pagination"><Button variant="secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button><span>Page {currentPage + 1} of {pages}</span><Button variant="secondary" disabled={currentPage + 1 === pages} onClick={() => setPage(currentPage + 1)}>Next</Button></div>}</> : <Empty title="No matching findings" />}
     </Panel>
@@ -241,7 +249,6 @@ export default function ScanDetail({ section, category }: { section?: string; ca
   const data = scan.data
   const changes = data?.inventory?.changes
   const exposure = data?.assessment.exposure
-  const leaks = data?.assessment.summary.find(item => item.tool === 'gitleaks')
   return <>
     <PageHeader title={section || data?.repository.name || 'Scan details'} description={section ? 'Current findings use each scanner\'s latest successful result. Choose a scan for historical observations.' : data ? `${data.inventory?.source || data.repository.source} · ${new Date(data.inventory?.scannedAt || data.createdAt).toLocaleString()}` : 'View scanner progress and security results.'}>
       {!section && data && scanActive(data) ? <Button variant="secondary" disabled={cancel.isPending} onClick={() => cancel.mutate()}>Cancel scan</Button> : !section ? <Link className="button secondary" to={data ? '/scans?repository=' + data.repository._id : '/scans'}>Scan history</Link> : null}
@@ -266,10 +273,8 @@ export default function ScanDetail({ section, category }: { section?: string; ca
         </>}
         <p>Languages · {data.inventory.languages.join(', ') || 'Undetected'}</p><p>Frameworks · {data.inventory.frameworks.join(', ') || 'Undetected'}</p></div></Panel>}
       <Panel title="Deployment readiness" action={<Badge>{data.assessment.canDeploy ? 'CAN DEPLOY' : data.assessment.readiness}</Badge>} description={`Policy threshold · ${data.repository.threshold} and above`}>
-        <div className="panel-inset">{data.assessment.reasons.map((reason) => <p key={reason}>{reason}</p>)}{exposure && leaks && ['FINDINGS', 'PASSED'].includes(leaks.status) && <p>
-            {exposure.unknown ? 'Rescan to classify legacy credentials' : exposure.current ? `Current source · ${exposure.current} credential findings` : 'No secrets detected in the scanned source'}
-            {' · '}Historical credentials {exposure.historical}{exposure.removed > 0 && ` · Removed from source ${exposure.removed}`}
-          </p>}
+        <div className="panel-inset">{data.assessment.reasons.map((reason) => <p key={reason}>{reason}</p>)}
+          <ScanOutcome assessment={data.assessment}/>
           <p>{!!exposure?.historical && 'Excluding historical credentials · '}{Object.entries(data.assessment.counts).map(([severity, count]) => severity + ' ' + count).join(' / ')}</p>
           {['completed', 'partial'].includes(data.status) && <p>New {data.findings.filter(item => item.state === 'new').length} · Resolved {data.findings.filter(item => item.newlyResolved).length} · Unchanged {data.findings.filter(item => item.state === 'unchanged').length} · Reopened {data.findings.filter(item => item.state === 'reopened').length}</p>}</div>
       </Panel>

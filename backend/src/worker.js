@@ -93,11 +93,11 @@ async function runScan(job) {
               if (fullHistory && target && cleanup.rotated && cleanup.backup && target.commit === cleanup.commit &&
                   !commits.split(/\s+/).includes(cleanup.commit) && !observations.some(f => f.rule === target.rule && f.path === target.path)) {
                 Object.assign(target, { state: 'fixed', exposure: 'resolved', newlyResolved: true, removedFromSource: false })
+                cleaned = target
               }
             }
             if (Buffer.byteLength(JSON.stringify([...findings, ...compared])) > 10 * 1024 * 1024) throw new Error('Scanner history exceeded the scan storage limit')
             findings.push(...compared)
-            if (cleanup && tool === 'gitleaks') cleaned = compared.find(f => f.fingerprint === cleanup.fingerprint && f.newlyResolved)
           }
           results.push({
             tool, status: Array.isArray(observations) && observations.length ? 'FINDINGS' : 'PASSED', count: Array.isArray(observations) ? observations.length : output.components?.length || 0,
@@ -115,7 +115,7 @@ async function runScan(job) {
       const status = successful === results.length ? 'completed' : results.some(result => successfulChecks.includes(result.status)) ? 'partial' : 'failed'
       const kept = await Scan.updateOne(filter, { revision, inventory, findings, sbom, results, status, progress: 100 })
       if (!kept.modifiedCount) return
-      if (cleaned && status === 'completed') {
+      if (cleaned && findings.includes(cleaned) && results.some(r => r.tool === 'gitleaks' && successfulChecks.includes(r.status))) {
         await Review.updateOne({ repository: scan.repository, fingerprint: cleaned.fingerprint, action: 'approve' }, {
           $set: { verifiedScan: scan._id, appliedAt: scan.createdAt, approvedAt: cleanup.approvedAt, reviewer: repository.owner,
             note: 'Revoke or rotate the credential and remove it from source control' },

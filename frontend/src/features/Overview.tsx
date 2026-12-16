@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { DeploymentSummary } from './ScanOutcome'
 import { Activity, ArrowRight, Folder, Plus, ScanLine, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { lazy, Suspense } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -7,7 +8,7 @@ import { Badge, Empty, ErrorMessage, Loading, PageHeader, Panel } from '../ui'
 
 const TrendChart = lazy(() => import('./TrendChart'))
 
-interface Summary { tracked?: { status: string }[]; historical?: number; repositories: number; scans: number; critical: number; high: number; active: number; verified: number; fixed?: number; pending?: number; trend: { id?: string; repository?: string; date: string; critical: number; high: number }[] }
+interface Summary { tracked?: { status: string }[]; historical?: number; prior?: number; repositories: number; scans: number; critical: number; high: number; active: number; verified: number; fixed?: number; pending?: number; trend: { id?: string; repository?: string; date: string; critical: number; high: number }[] }
 export default function Overview({ email }: { email: string }) {
   const [params] = useSearchParams()
   const id = params.get('repository')
@@ -45,6 +46,9 @@ export default function Overview({ email }: { email: string }) {
         <div className="meter"><i style={{ width: percent + '%' }}/></div>
       </Link>
       {rows.map(({ label, value, detail, icon: Icon, tone }) => <div className="panel stat" key={label}><span className={`stat-icon ${tone}`}><Icon size={19} /></span><p>{label}</p><strong>{value ?? '—'}</strong><small>{detail}</small></div>)}</div>
+    {(id || repositories.data?.length === 1) && scans.data?.[0] && <div className="panel panel-inset">
+      {scanActive(scans.data[0]) ? <p>Deployment status · Checks in progress</p> : <DeploymentSummary id={scans.data[0]._id}/>}
+    </div>}
     <div className="overview-grid lists">
       <Panel title="Repositories" action={<Link to="/repositories" aria-label="Manage repositories"><Plus size={16}/></Link>}>
         {repositories.isPending ? <Loading/> : repositories.data?.length ? <div className="repo-list">{repositories.data.map(repo =>
@@ -65,6 +69,7 @@ export default function Overview({ email }: { email: string }) {
       <Panel title="Remediation progress" description={id ? 'Selected repository' : 'All your repositories'}>
         <div className="remediation-summary"><div className="remediation-icon"><ShieldCheck size={25} /></div><div><strong>{metrics?.verified ?? '—'}</strong><p>Verified remediations</p></div></div>
         <div className="remediation-summary active-summary"><div className="remediation-icon"><ShieldAlert size={24} /></div><div><strong>{metrics?.active ?? '—'}</strong><p>Open critical and high findings excluding Git history</p></div></div>
+        {!!metrics?.prior && <p className="panel-inset">{metrics.prior} prior credential records awaiting verification</p>}
         {!!metrics?.historical && <p className="panel-inset"><Link to={'/secrets?exposure=historical' + (id ? '&repository=' + encodeURIComponent(id) : '')}>{metrics.historical} historical credential findings</Link></p>}
         <div className="panel-inset">
           <p>{metrics?.verified ?? '–'} of {total} tracked items verified by a successful rescan.</p>

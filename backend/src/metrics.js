@@ -30,8 +30,10 @@ export async function currentFindings(ids) {
 
 export function counts(findings) {
   const { HIGH: high, CRITICAL: critical } = assess(findings.filter(item => !historicalSecret(item)), 'HIGH').counts
-  const historical = findings.filter(item => historicalSecret(item) && item.state !== 'fixed').length
-  return { high, critical, ...(historical && { historical }) }
+  const open = findings.filter(item => historicalSecret(item) && item.state !== 'fixed')
+  const historical = open.filter(item => item.exposure === 'history').length
+  const prior = open.length - historical
+  return { high, critical, ...(historical && { historical }), ...(prior && { prior }) }
 }
 
 // Only the latest successful result for the original scanner supplies evidence.
@@ -79,7 +81,7 @@ export async function overview(ids) {
     recentTrend(repository),
   ])
   const tracked = []
-  const totals = { historical: 0, high: 0, critical: 0, fixed: 0, verified: 0, pending: 0 }
+  const totals = { historical: 0, prior: 0, high: 0, critical: 0, fixed: 0, verified: 0, pending: 0 }
   for (const [id, findings] of groups) {
     const approvals = reviews.filter(item => String(item.repository) === id)
     const byId = new Map(findings.map(item => [item.fingerprint, item]))
@@ -152,7 +154,8 @@ export function scanSummary(scan, threshold, reviews, current = scan.findings) {
   const secrets = scan.findings.filter(item => item.scanner === 'gitleaks' && item.state !== 'fixed')
   const exposure = {
     current: secrets.filter(item => item.exposure === 'current').length,
-    historical: secrets.filter(historicalSecret).length,
+    historical: secrets.filter(item => item.exposure === 'history').length,
+    prior: secrets.filter(item => item.exposure === 'prior').length,
     removed: secrets.filter(historicalSecret).length,
     unknown: secrets.filter(item => !item.exposure || item.exposure === 'unknown').length,
   }
