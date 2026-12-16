@@ -8,3 +8,5 @@ node_modules
 **/.env.*
 .npm-cache
 repositories
+
+.shieldops-tools/

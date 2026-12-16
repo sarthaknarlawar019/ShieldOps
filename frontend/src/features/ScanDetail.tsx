@@ -1,3 +1,5 @@
+import { CleanHistory } from './CleanHistory'
+import Posture from './Posture'
 import { ApplyPatch } from './ApplyPatch'
 import { Assistant } from './Assistant'
 import { useMemo, useRef, useState } from 'react'
@@ -75,6 +77,7 @@ export function FindingReview({ scan, finding }: { scan: Pick<ScanDetails, '_id'
     <div className="finding-details"><dl>{scan.repository && <div><dt>Repository</dt><dd>{scan.repository.name}</dd></div>}<div><dt>File</dt><dd>{location(finding)}</dd></div><div><dt>Finding ID</dt><dd className="fingerprint">{finding.fingerprint}</dd></div><div><dt>Scanner</dt><dd>{labels[finding.scanner] || finding.scanner}</dd></div><div><dt>CVSS v3</dt><dd>{finding.score ?? 'Unavailable'}</dd></div></dl>
     {finding.scannedRevision && <p>Last scanned commit <code className="fingerprint">{finding.scannedRevision}</code></p>}
     {finding.exposure && <div><Badge>{exposureLabels[finding.exposure]}</Badge> {finding.commit && <code className="fingerprint">{finding.commit}</code>}</div>}
+    {secret && finding.exposure === 'history' && finding.state !== 'fixed' && <CleanHistory scan={scan._id} finding={finding}/>}
     {finding.removedFromSource && <p>Removed from the scanned source. Credential rotation still requires review.</p>}
     {finding.evidence && <p>{finding.evidence}</p>}{finding.snippet && <pre>{finding.snippet}</pre>}
     {finding.explanation && <p>{finding.explanation}</p>}
@@ -107,7 +110,7 @@ export function FindingReview({ scan, finding }: { scan: Pick<ScanDetails, '_id'
         <div className="diff-fields"><div><b>Original</b><pre>{approval.original || '(empty)'}</pre></div><div><b>Proposed</b><pre>{approval.proposed || '(delete selection)'}</pre></div></div>
         <b>Approved diff</b><pre aria-label="Approved diff">{codeDiff(approval.original || '', approval.proposed || '')}</pre>
       </>}
-      {status === 'VERIFIED' ? <Link to={'/scans/' + approval.verifiedScan}>Verified by {labels[finding.scanner]} · View scan</Link> :
+      {status === 'VERIFIED' ? <Link to={'/scans/' + approval.verifiedScan}>VERIFIED FIXED · {labels[finding.scanner]} · View scan</Link> :
         scan.repository ? <ApplyPatch key={approval.updatedAt} review={approval} finding={finding} repository={scan.repository._id} scanId={scan._id}/> :
           <Link to={'/scans/' + scan._id + '?finding=' + finding.fingerprint}>Open scan to manage remediation</Link>}
       {finding.state !== 'fixed' && !editing && status !== 'VERIFIED' && <button className="text-button" onClick={() => {
@@ -262,7 +265,7 @@ export default function ScanDetail({ section, category }: { section?: string; ca
           {!!changes.files?.length && <details><summary>Changed files (showing {changes.files.length} of {changes.fileCount})</summary>{changes.files.map(file => <p key={file.path}><Badge>{file.status}</Badge> {file.from && file.from + ' → '}{file.path}</p>)}</details>}
         </>}
         <p>Languages · {data.inventory.languages.join(', ') || 'Undetected'}</p><p>Frameworks · {data.inventory.frameworks.join(', ') || 'Undetected'}</p></div></Panel>}
-      <Panel title="Deployment readiness" action={<Badge>{data.assessment.readiness}</Badge>} description={`Policy threshold · ${data.repository.threshold} and above`}>
+      <Panel title="Deployment readiness" action={<Badge>{data.assessment.canDeploy ? 'CAN DEPLOY' : data.assessment.readiness}</Badge>} description={`Policy threshold · ${data.repository.threshold} and above`}>
         <div className="panel-inset">{data.assessment.reasons.map((reason) => <p key={reason}>{reason}</p>)}{exposure && leaks && ['FINDINGS', 'PASSED'].includes(leaks.status) && <p>
             {exposure.unknown ? 'Rescan to classify legacy credentials' : exposure.current ? `Current source · ${exposure.current} credential findings` : 'No secrets detected in the scanned source'}
             {' · '}Historical credentials {exposure.historical}{exposure.removed > 0 && ` · Removed from source ${exposure.removed}`}
@@ -270,13 +273,14 @@ export default function ScanDetail({ section, category }: { section?: string; ca
           <p>{!!exposure?.historical && 'Excluding historical credentials · '}{Object.entries(data.assessment.counts).map(([severity, count]) => severity + ' ' + count).join(' / ')}</p>
           {['completed', 'partial'].includes(data.status) && <p>New {data.findings.filter(item => item.state === 'new').length} · Resolved {data.findings.filter(item => item.newlyResolved).length} · Unchanged {data.findings.filter(item => item.state === 'unchanged').length} · Reopened {data.findings.filter(item => item.state === 'reopened').length}</p>}</div>
       </Panel>
+      <Posture key={data._id} scan={data}/>
       <Panel title={section ? data.repository.name : 'Scanner coverage'} description={`${data.progress}% processed · Policy gate ${data.assessment.gate}`} action={<Badge>{data.status}</Badge>}>
         {data.error && <div className="panel-inset"><ErrorMessage error={new Error(data.error)} /></div>}
         <DataTable columns={['Scanner', 'Status', 'Observations / details']}>
           {data.assessment.summary.map(({ tool, level, status, reason }) => { const result = data.results.find((item) => item.tool === tool); return <tr key={tool}><td>{labels[tool] || tool}<small>{level}</small></td><td><Badge>{status}</Badge></td><td>
             {status === 'FAILED' && result?.status !== 'FAILED' && result?.status !== 'failed' ? reason : result?.error || result?.phase?.replaceAll('_', ' ') || (tool === 'sbom' && result?.count !== undefined ? result.count + ' components' : result?.count ?? reason ?? '—')}
             {tool === 'gitleaks' && exposure && ['FINDINGS', 'PASSED'].includes(status) && <small>{exposure.unknown ? 'Scope unavailable' : `${exposure.current} current · ${exposure.historical} historical`}</small>}
-            {result?.qualityGate && <p>SonarQube quality gate · {result.qualityGate}</p>}
+            {result?.qualityGate && <p>Shared SonarQube quality gate · {result.qualityGate} · {result.analyzedRevision ? 'Revision ' + result.analyzedRevision.slice(0,12) : 'Revision unavailable'}</p>}
           </td></tr> })}
         </DataTable>
       </Panel>

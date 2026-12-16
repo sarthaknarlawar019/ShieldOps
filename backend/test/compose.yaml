@@ -31,8 +31,10 @@ services:
     volumes:
       - ../src:/app/backend/src:ro
       - ${CHECK_DIR:?temporary fixture directory required}:/repositories:ro
+      - ${CHECK_DIR:?temporary fixture directory required}:/publish
     environment:
       SOURCE_DIR: /repositories
+      LOCAL_PUBLISH_ROOT: /publish
       MONGO_URL: mongodb://mongo:27017/check
       REDIS_HOST: redis
     depends_on: [mongo, redis]

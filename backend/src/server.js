@@ -1,3 +1,5 @@
+import { mountCleanup } from './cleanup.js'
+import { posture } from './posture.js'
 import { mountAssistant } from './assistant.js'
 import { rateLimit } from 'express-rate-limit'
 import { analyze, issues, modelFailure } from './intelligence.js'
@@ -55,6 +57,7 @@ api.use(async (req, res, next) => {
   next()
 })
 mountSecrets(api, idPattern)
+mountCleanup(api)
 api.get('/scanners/optional', async (req, res) => {
   const { source } = z.object({ source: text(220).optional() }).parse(req.query)
   if (source) await Repository.findOne({ source, ...res.locals.ownership }).orFail()
@@ -175,7 +178,9 @@ api.get('/scans/:id', async (req, res) => {
   const [repository, reviews] = await Promise.all([Repository.findOne({ _id: scan.repository, ...res.locals.ownership }).lean().orFail(), Review.find({ repository: scan.repository }).lean()])
   const current = (await currentFindings([scan.repository])).get(String(scan.repository))
   const assessment = { ...assess(scan.findings, repository.threshold), ...scanSummary(scan, repository.threshold, reviews, current) }
-  res.json({ ...scan, ...reviewData(scan.findings, reviews, repository.threshold, current), repository, assessment })
+  const localReport = scan.posture || (['completed','partial','failed'].includes(scan.status)
+    ? { ...posture(scan, repository.threshold, reviews, current), reconstructed: true } : undefined)
+  res.json({ ...scan, posture: localReport, ...reviewData(scan.findings, reviews, repository.threshold, current), repository, assessment })
 })
 
 api.get('/scans/:id/sbom', async (req, res) => {

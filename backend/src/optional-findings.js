@@ -58,7 +58,7 @@ export function sonarFindings(report) {
       explanation: issue.message, endLine: issue.textRange?.endLine,
       line: issue.line || issue.textRange?.startLine, column: Number.isInteger(issue.textRange?.startOffset) ? issue.textRange.startOffset + 1 : undefined,
       evidence: `SonarQube issue ${issue.key}`,
-      remediation: 'Review this rule in SonarQube and rerun analysis after making the change.',
+      remediation: 'Review this rule in SonarQube and refresh the shared analysis after making the change.',
     }
   })
 }

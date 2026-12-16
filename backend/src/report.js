@@ -24,7 +24,7 @@ export function renderReport({ scan, repository, reviews, format, previous, curr
     doc.text(`Revision ${scan.revision || 'local snapshot'}`).moveDown()
     doc.fontSize(15).text('Security assessment').moveDown(0.4)
     doc.fontSize(11).text(`Policy gate ${posture.gate.toUpperCase()} at threshold ${repository.threshold}.`)
-    doc.text('Deployment readiness ' + posture.readiness)
+    doc.text('Deployment readiness ' + (posture.canDeploy ? 'CAN DEPLOY' : posture.readiness))
     for (const reason of posture.reasons) doc.text(reason)
     if (posture.exposure.historical) doc.text('Historical credential findings tracked separately: ' + posture.exposure.historical)
     doc.text(Object.entries(posture.counts).map(([severity, count]) => `${severity} ${count}`).join('  |  '))

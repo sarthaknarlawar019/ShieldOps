@@ -12,7 +12,7 @@ export interface Scan {
     previousRevision?: string; previousBranch?: string; relation: string; ahead?: number; behind?: number; sourceChanged?: boolean;
     commits?: string[]; fileCount?: number; files?: { status: string; from?: string; path: string }[];
   }; source?: string; scannedAt?: string; branch: string; languages: string[]; frameworks: string[] };
-  tools: string[]; results: { tool: string; status: string; error?: string; count?: number; phase?: string; qualityGate?: string; taskId?: string }[];
+  tools: string[]; results: { tool: string; status: string; error?: string; count?: number; phase?: string; qualityGate?: string; analysisId?: string; analyzedRevision?: string; taskId?: string }[];
 }
 export interface Review {
   status?: string; approvedAt?: string; createdAt?: string; evidenceScan?: string; currentState?: string;
@@ -22,7 +22,8 @@ export interface Review {
 export interface ScanDetails extends Omit<Scan, 'repository'> {
   issues: { fingerprint: string; score: number; reasons: string[]; members: string[]; links: string[] }[]; aiEnabled: boolean;
   repository: Repository; findings: Finding[]; reviews: Review[];
-  assessment: { exposure?: { current: number; historical: number; removed: number; unknown: number }; readiness: string; reasons: string[]; summary: { tool: string; status: string; level: string; reason?: string }[]; gate: string; maximumCvss: number | null; counts: Record<string, number> };
+  posture?: { order?: { fingerprint: string; confidence: string; evidence: string[] }[]; reconstructed?: boolean; summary: string; recommendations: string[]; coverage: string[]; createdAt: string };
+  assessment: { canDeploy: boolean; exposure?: { current: number; historical: number; removed: number; unknown: number }; readiness: string; reasons: string[]; summary: { tool: string; status: string; level: string; reason?: string }[]; gate: string; maximumCvss: number | null; counts: Record<string, number> };
 }
 export interface Report { _id: string; scan: string; format: string; status: string; createdAt: string; error?: string }
 export interface Component {

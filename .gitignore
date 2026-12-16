@@ -5,3 +5,5 @@ dist/
 repositories/*
 !repositories/.gitkeep
 *.log
+
+.shieldops-tools/

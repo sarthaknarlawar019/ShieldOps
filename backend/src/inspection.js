@@ -8,7 +8,7 @@ export function recommendations(inventory, repository, env = process.env) {
   try {
     sonarSettings(repository.source, env)
     sonar = repository.owner === (env.SONAR_OWNER || env.OPERATOR_EMAIL || 'operator@shieldops.local').trim().toLowerCase()
-  } catch { /* Incomplete configuration is disabled. */ }
+  } catch { /* Report configuration gaps below. */ }
   const scout = options.scout && env.DOCKER_SCOUT_HUB_USER && env.DOCKER_SCOUT_HUB_PASSWORD
   const plan = []
   function add(tool, applies, reason, missing, level = 'Required') {
@@ -22,7 +22,7 @@ export function recommendations(inventory, repository, env = process.env) {
   add('image', archive || inventory.archiveError, 'Scan the exported image for vulnerabilities', 'Optional image scan skipped. No usable image archive detected.', 'Optional')
   if (scout) add('scout', archive || inventory.archiveError, 'Docker Scout is configured for image analysis', 'No usable image.tar', 'Optional')
   else plan.push({ tool: 'scout', level: 'Disabled', reason: 'Optional Docker Scout integration is not configured' })
-  if (sonar) add('sonarqube', languages.length, 'Configured SonarQube project for this source', 'No supported source detected', 'Optional')
-  else plan.push({ tool: 'sonarqube', level: 'Disabled', reason: 'Optional SonarQube integration is not configured for this repository' })
+  if (sonar) add('sonarqube', true, 'Read existing issues and quality gate from the shared SonarQube project', 'No shared analysis', 'Optional')
+  else plan.push({ tool: 'sonarqube', level: 'Disabled', reason: env.SONAR_ENABLED !== 'true' ? 'SonarQube is off.' : !env.SONAR_PROJECT_KEY || !env.SONAR_REPOSITORY || !env.SONAR_HOST_URL || !env.SONAR_TOKEN ? 'Set SONAR_PROJECT_KEY, SONAR_REPOSITORY, SONAR_HOST_URL and SONAR_TOKEN in .env.' : 'Check SonarQube source, owner, URL and project key for this repository.' })
   return plan
 }

@@ -1,0 +1,18 @@
+services:
+  sonarqube:
+    image: sonarqube:community
+    restart: unless-stopped
+    ports: ['127.0.0.1:9000:9000']
+    networks: [sonar]
+    volumes:
+      - sonar-data:/opt/sonarqube/data
+      - sonar-extensions:/opt/sonarqube/extensions
+      - sonar-logs:/opt/sonarqube/logs
+  worker:
+    networks: [sonar]
+networks:
+  sonar: {}
+volumes:
+  sonar-data: {}
+  sonar-extensions: {}
+  sonar-logs: {}

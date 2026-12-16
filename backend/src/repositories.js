@@ -26,7 +26,10 @@ export async function removeRepository(id, actor, confirmation) {
   if (!canDeleteRepository(repository, actor)) return { status: 403, error: 'Only the repository owner can delete it' }
   if (confirmation !== repository.name) return { status: 400, error: 'Enter the repository name exactly to confirm deletion' }
 
-  const scans = await Scan.find({ repository: id }).select('status').lean()
+  const scans = await Scan.find({ repository: id }).select('status +cleanupPlan').lean()
+  if (scans.some(scan => Object.values(scan.cleanupPlan || {}).some(plan => plan?.action && Date.now() - plan.startedAt < 360000))) {
+    return { status: 409, error: 'Wait for the Git cleanup operation to finish.' }
+  }
   const scanIds = scans.map((scan) => scan._id)
   const reports = await Report.find({ scan: { $in: scanIds } }).select('status').lean()
   const active = (record) => ['queued', 'running'].includes(record.status)

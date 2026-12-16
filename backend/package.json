@@ -20,5 +20,8 @@
     "pdfkit": "^0.17.2",
     "typescript": "^5.9.3",
     "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
   }
 }

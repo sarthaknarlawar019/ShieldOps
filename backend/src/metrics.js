@@ -140,11 +140,14 @@ export function scanSummary(scan, threshold, reviews, current = scan.findings) {
     }
   }
   const pending = reviews.some((review) => review.action === 'approve' &&
-    current.some((item) => item.fingerprint === review.fingerprint && (!review.verifiedScan || item.state !== 'fixed') && !['scout', 'sonarqube'].includes(item.scanner)))
+    current.some((item) => item.fingerprint === review.fingerprint && (!review.verifiedScan || item.state !== 'fixed')))
   if (pending) blocked.push('Approved remediation awaits verification by a successful rescan')
+  // A previous green scan must not override newer blocking evidence.
+  const superseded = current.filter(row => row.scanId && scan._id && String(row.scanId) !== String(scan._id) && passed.has(row.scanner))
+  if (assess(superseded, threshold, reviews).gate === 'fail') blocked.push('Current findings exceed the policy threshold. Review the latest scan.')
   const readiness = blocked.length ? 'BLOCKED' : missing.length ? 'INCOMPLETE' : 'READY'
   const reasons = readiness === 'READY'
-    ? ['All applicable required checks completed. No unaccepted findings at or above ' + threshold + ' or mandatory verifications remain.']
+    ? ['All applicable required checks completed. No unaccepted findings at or above ' + threshold + ' or pending verifications remain.']
     : [...blocked, ...missing]
   const secrets = scan.findings.filter(item => item.scanner === 'gitleaks' && item.state !== 'fixed')
   const exposure = {
@@ -154,5 +157,5 @@ export function scanSummary(scan, threshold, reviews, current = scan.findings) {
     unknown: secrets.filter(item => !item.exposure || item.exposure === 'unknown').length,
   }
   const { counts: sourceCounts } = assess(scan.findings.filter(item => !historicalSecret(item)), threshold)
-  return { readiness, reasons, summary, exposure, counts: sourceCounts, gate: blocked.length ? 'fail' : missing.length ? 'incomplete' : 'pass' }
+  return { readiness, canDeploy: readiness === 'READY', reasons, summary, exposure, counts: sourceCounts, gate: blocked.length ? 'fail' : missing.length ? 'incomplete' : 'pass' }
 }

@@ -1,3 +1,4 @@
+import { posture } from '../src/posture.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { recommendations } from '../src/inspection.js'
@@ -62,4 +63,17 @@ test('approval, application and successful scanner evidence have distinct states
   assert.equal(remediationState(patch, { ...after, state: 'fixed' }), 'APPLIED')
   assert.equal(remediationState({ ...patch, verifiedScan: 'id' }, { ...after, state: 'fixed' }), 'VERIFIED')
   assert.equal(remediationState({ ...patch, verifiedScan: 'id' }, after), 'FAILED VERIFICATION')
+})
+
+test('deployment signal requires mandatory coverage and cleared verification records', () => {
+  assert.equal(scanSummary(scan, 'HIGH', []).canDeploy, true)
+  assert.equal(scanSummary({ ...scan, results: [] }, 'HIGH', []).canDeploy, false)
+  const unresolved = { scanner: 'trivy', fingerprint: 'unresolved', severity: 'HIGH', state: 'new' }
+  assert.equal(scanSummary(scan, 'HIGH', [], [unresolved]).canDeploy, false)
+  const pending = [{ action: 'approve', fingerprint: 'unresolved' }]
+  assert.equal(scanSummary(scan, 'HIGH', pending, [{ ...unresolved, scanner: 'scout' }]).canDeploy, false)
+  const report = posture(scan, 'HIGH', pending, [{ ...unresolved, snippet: 'private-code', title: 'private-code' }])
+  assert.match(report.summary, /blocked/)
+  assert.ok(report.recommendations.some(text => text.includes('pending')))
+  assert.ok(!JSON.stringify(report).includes('private-code'))
 })

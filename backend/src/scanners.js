@@ -406,9 +406,9 @@ export async function scanTool(tool, snapshot, directory, signal, repositoryId, 
     }
     case 'sonarqube': {
       const result = await runSonarQube({
-        source: context.repositorySource, snapshot, directory, signal, run, progress: context.progress,
+        source: context.repositorySource, revision: context.revision, signal, progress: context.progress,
       })
-      return { findings: parseFindings(tool, result), qualityGate: result.qualityGate, taskId: result.taskId }
+      return { findings: parseFindings(tool, result), qualityGate: result.qualityGate, analysisId: result.analysisId, analyzedRevision: result.analyzedRevision }
     }
     case 'sbom': {
       output = await run('trivy', ['fs', '--format', 'cyclonedx', '--offline-scan', '--disable-telemetry', '--skip-version-check', '--quiet', '.'], snapshot, signal)

@@ -1,3 +1,6 @@
+import { remediationOrder } from './evidence.js'
+import { runCleanup } from './cleanup.js'
+import { posture } from './posture.js'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { Worker } from 'bullmq'
@@ -7,7 +10,7 @@ import { config, connectDatabase } from './config.js'
 import { Report, Repository, Review, Scan } from './models.js'
 import { currentFindings } from './metrics.js'
 import { successfulChecks, compareFindings } from './findings.js'
-import { gitChanges, scanTool, withSnapshot } from './scanners.js'
+import { run, gitChanges, scanTool, withSnapshot } from './scanners.js'
 import { renderReport } from './report.js'
 import { dependencyHealth, inspectionQueue, reportQueue, scanQueue } from './queue.js'
 
@@ -27,10 +30,11 @@ async function inspect(job) {
 }
 
 async function runScan(job) {
+  if (job.name === 'history') return runCleanup(job)
   const execution = randomUUID()
   const scan = await Scan.findOneAndUpdate({ _id: job.data.id, status: { $in: ['queued', 'running'] } }, {
     status: 'running', progress: 0, results: [], execution, $unset: { inventory: 1, revision: 1 },
-  }, { returnDocument: 'after' })
+  }, { returnDocument: 'after' }).select('+cleanup')
   if (!scan) return
 
   const cancel = new AbortController()
@@ -46,6 +50,9 @@ async function runScan(job) {
       return
     }
     await withSnapshot(repository, cancel.signal, async (snapshot, revision, directory, inventory, imagePath) => {
+      const cleanup = scan.cleanup
+      if (cleanup && (cleanup.revision !== revision || cleanup.branch !== inventory.branch)) throw new Error('Git snapshot changed before cleanup verification. Rescan the registered branch.')
+      let cleaned
       const earlier = { repository: scan.repository, $or: [{ createdAt: { $lt: scan.createdAt } }, { createdAt: scan.createdAt, _id: { $lt: scan._id } }], status: { $in: ['completed', 'partial'] } }
       if (revision) {
         const previous = await Scan.findOne({ ...earlier, revision: { $regex: /^[a-f0-9]{40,64}$/ } })
@@ -78,12 +85,23 @@ async function runScan(job) {
             }).sort({ createdAt: -1, _id: -1 }).select('+findings').lean()
             const history = (previous?.findings || []).filter((finding) => finding.scanner === tool)
             const compared = compareFindings(history, observations)
+            if (cleanup && tool === 'gitleaks') {
+              const target = compared.find(f => f.fingerprint === cleanup.fingerprint && f.exposure === 'prior')
+              const checkout = join(directory, 'checkout')
+              const fullHistory = (await run('git', ['rev-parse', '--is-shallow-repository'], checkout, cancel.signal)).trim() === 'false'
+              const commits = await run('git', ['rev-list', revision], checkout, cancel.signal)
+              if (fullHistory && target && cleanup.rotated && cleanup.backup && target.commit === cleanup.commit &&
+                  !commits.split(/\s+/).includes(cleanup.commit) && !observations.some(f => f.rule === target.rule && f.path === target.path)) {
+                Object.assign(target, { state: 'fixed', exposure: 'resolved', newlyResolved: true, removedFromSource: false })
+              }
+            }
             if (Buffer.byteLength(JSON.stringify([...findings, ...compared])) > 10 * 1024 * 1024) throw new Error('Scanner history exceeded the scan storage limit')
             findings.push(...compared)
+            if (cleanup && tool === 'gitleaks') cleaned = compared.find(f => f.fingerprint === cleanup.fingerprint && f.newlyResolved)
           }
           results.push({
             tool, status: Array.isArray(observations) && observations.length ? 'FINDINGS' : 'PASSED', count: Array.isArray(observations) ? observations.length : output.components?.length || 0,
-            ...(tool === 'sonarqube' && { qualityGate: output.qualityGate, taskId: output.taskId }),
+            ...(tool === 'sonarqube' && { qualityGate: output.qualityGate, analysisId: output.analysisId, analyzedRevision: output.analyzedRevision }),
           })
         } catch (error) {
           cancel.signal.throwIfAborted()
@@ -97,6 +115,12 @@ async function runScan(job) {
       const status = successful === results.length ? 'completed' : results.some(result => successfulChecks.includes(result.status)) ? 'partial' : 'failed'
       const kept = await Scan.updateOne(filter, { revision, inventory, findings, sbom, results, status, progress: 100 })
       if (!kept.modifiedCount) return
+      if (cleaned && status === 'completed') {
+        await Review.updateOne({ repository: scan.repository, fingerprint: cleaned.fingerprint, action: 'approve' }, {
+          $set: { verifiedScan: scan._id, appliedAt: scan.createdAt, approvedAt: cleanup.approvedAt, reviewer: repository.owner,
+            note: 'Revoke or rotate the credential and remove it from source control' },
+        }, { upsert: true })
+      }
       const fixed = findings.filter((finding) => finding.state === 'fixed').map((finding) => finding.fingerprint)
       await Review.updateMany({
         repository: scan.repository, action: 'approve', updatedAt: { $lte: scan.createdAt },
@@ -115,7 +139,20 @@ async function runScan(job) {
     if (!cancel.signal.aborted) throw error
   } finally {
     clearInterval(watcher)
+    // Reporting cannot change the terminal scanner result.
+    await savePosture(scan.id).catch(() => console.error('Could not store local posture for scan', scan.id))
   }
+}
+
+async function savePosture(id) {
+  const scan = await Scan.findOne({ _id: id, status: { $in: ['completed','partial','failed'] } }).select('+findings +sbom').lean()
+  if (!scan) return
+  const [repo, reviews, groups] = await Promise.all([
+    Repository.findById(scan.repository).lean().orFail(), Review.find({ repository: scan.repository }).lean(), currentFindings([scan.repository]),
+  ])
+  const report = posture(scan, repo.threshold, reviews, groups.get(String(scan.repository)) || [])
+  report.order = await remediationOrder(scan)
+  await Scan.updateOne({ _id: id }, { posture: report })
 }
 
 async function runReport(job) {

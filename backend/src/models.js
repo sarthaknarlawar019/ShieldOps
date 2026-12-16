@@ -55,7 +55,7 @@ export const RepositoryDeletion = model('RepositoryDeletion', new Schema({
 const scanSchema = new Schema({
   repository: { type: ObjectId, ref: 'Repository', required: true, index: true },
   tools: [String], status: String, revision: String, progress: Number, error: String,
-  inventory: Mixed, execution: { type: String, select: false },
+  posture: Mixed, cleanupPlan: { type: Mixed, select: false }, cleanup: { type: Mixed, select: false }, inventory: Mixed, execution: { type: String, select: false },
   results: { type: [Mixed], default: [] },
   findings: { type: [Mixed], default: [], select: false },
   sbom: { type: Mixed, select: false },

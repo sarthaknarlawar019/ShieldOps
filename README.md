@@ -105,7 +105,7 @@ docker compose -f compose.yaml -f compose.dev.yaml down
 Docker Scout and SonarQube are disabled by default. Existing scanner selections, worker isolation, and required policy coverage remain independent.
 
 - **Docker Scout**. Set `SCOUT_ENABLED=true`, `DOCKER_SCOUT_HUB_USER`, and `DOCKER_SCOUT_HUB_PASSWORD` (Docker Hub access token) in the root `.env`. Export the selected image to the same `image.tar` used by Trivy image scanning, then select **Docker Scout**. The worker reads the archive without a Docker socket. When both scanners report the same CVE and installed package version in one scan, the policy assessment counts it once and the findings retain both scanner identities.
-- **SonarQube**. Set `SONAR_ENABLED=true`, `SONAR_HOST_URL`, `SONAR_TOKEN`, `SONAR_PROJECT_KEY`, and `SONAR_REPOSITORY` to the exact ShieldOps source name. Set `SONAR_OWNER` to the account email allowed to submit to this project (defaults to the operator). Use a dedicated SonarQube project and a token that can submit analysis and read its issues and quality gate. The worker sends the snapshot to that server, waits for its background task, and displays its quality gate separately from the ShieldOps policy gate. Use HTTPS for a remote server. The URL must be reachable from the worker container.
+- **SonarQube** reads an existing shared analysis. Set SONAR_ENABLED=true, SONAR_HOST_URL, SONAR_TOKEN, SONAR_PROJECT_KEY and SONAR_REPOSITORY (the normalized registered source). SONAR_OWNER is the authorized ShieldOps email and defaults to the operator. Give the token Browse access to that project. ShieldOps reads the latest analysis, quality gate and unresolved issues, checks that the analysis stayed stable, and rejects conflicting revision IDs. No source upload or local Sonar scan occurs. Use HTTPS for remote servers.
 
 Apply environment changes with `docker compose up -d --build --wait api worker frontend`. Both options are unchecked by default in Scan center.
 
@@ -183,3 +183,31 @@ In Chrome or Edge on localhost or HTTPS, review the visible approved diff, then 
 For Gemini set AI_ENDPOINT=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions and AI_MODEL=gemini-3.5-flash-lite. Put your own key in AI_API_KEY. Check your project's billing and quota in Google AI Studio. Free-tier content may be used for product improvement.
 
 Open **AI assistant** and select a repository. Ask a question or choose **Prioritize issues** or **Generate report**. Download reports as plain text. The server checks ownership and aggregates the latest successful result per scanner. The latest finished scan and its coverage are shown separately. AI receives issue totals and up to 50 ranked summaries including an optional focused issue. Credential findings supply only classification, severity and exposure context. Chat includes up to four previous turns in the current view. Switching repositories or leaving clears the visible conversation. Only send material you are allowed to share with the provider.
+
+## Running the optional scanners locally
+
+Start the built-in SonarQube Community service and ShieldOps with the following PowerShell command.
+
+```powershell
+docker compose -f compose.yaml -f compose.ai.yaml -f compose.sonar.yaml up -d --build --wait
+```
+
+The server listens on http://127.0.0.1:9000. Finish first-time setup, select the shared project with published results and generate a token with Browse access. Set SONAR_HOST_URL=http://sonarqube:9000, SONAR_ENABLED=true, SONAR_TOKEN, SONAR_PROJECT_KEY, SONAR_REPOSITORY (exact registered source) and SONAR_OWNER (the ShieldOps email). Repeat the command after changing .env. The local embedded database is for development. Use an independently managed server for production.
+
+The worker reads exported Docker archives without Docker socket access. In Scan center, expand **Enable optional container checks** and follow the repository-specific path instructions. Use only a trusted build for the selected repository. Select **Inspect again**. Trivy image and configured Docker Scout appear only with a usable archive. A Scout request uses your Docker Hub account and may share image metadata with Docker.
+
+## Cleaning historical credentials
+
+1. Revoke or rotate the exposed credential with the provider. Remove it from current source, commit, publish if needed and scan the branch. ShieldOps records your attestation. It cannot verify provider revocation.
+2. Open **Clean Git History** for a history-only finding. The dialog loads the authenticated repository, branch and scanned revision. Confirm rotation. **Create Backup** captures the selected branch, verifies its Git bundle and checks object integrity. Protect the cleanup-data volume as sensitive. Backup locations follow /home/node/cleanup/<operation-id>/original.bundle. Restrict access and apply a retention policy.
+3. **Preview Cleanup** lists the path, the number of commits touching it and up to 100 commit IDs. **Approve and Clean History** rewrites an isolated copy using the worker's pinned git-filter-repo. All historical versions of that path are removed. The current tree is restored exactly. Commit IDs change, signatures may be lost and other branches, tags, forks and clones remain untouched.
+4. For GitHub publication, set SHIELDOPS_GITHUB_PUBLISH_ID to the exact ShieldOps repository registration ID and SHIELDOPS_GITHUB_PUBLISH_TOKEN to a repository-specific write token. Keep these only in the worker environment. Use the separate read settings for private clones. Recreate the worker after configuration. A public GitHub registration alone grants no write access. The production local mount stays read-only.
+5. Select **Publish Rewritten History** and enter the exact confirmation shown. A lease prevents overwriting a different remote tip. If publication succeeds, the worker automatically queues full-history Gitleaks verification for the published revision. The original commit must be unreachable and the matching finding absent before **VERIFIED FIXED**. A failed operation does not count as verified. Keep backups secure and coordinate with collaborators.
+
+To test the complete browser workflow, build frontend, API and worker images. With Chrome installed, run npm.cmd test with SHIELDOPS_INTEGRATION=1 and CHECK_CLEANUP=1. Only the disposable test fixture is mounted writable for publication.
+
+## Posture and deployment
+
+The worker uses Python to correlate normalized scanner metadata, import digests and CycloneDX dependencies. Evidence labels describe available support for prioritizing work. Runtime reachability is unverified. Completed, partial and failed scans receive local posture summaries, scanner coverage and recommended actions. Reports for older scans can be reconstructed using current repository observations. Select **Generate AI security report** on a scan to send structured scan metadata to the model. No automatic AI request runs at scan completion. Download the text report while the generated assessment is open.
+
+**CAN DEPLOY** indicates the scan satisfied mandatory policy checks with no outstanding blocking findings or pending verification. It does not initiate deployment. API readiness remains READY for compatible clients.

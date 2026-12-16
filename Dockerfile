@@ -43,6 +43,7 @@ COPY --from=sonar /usr/lib/jvm/java-21-amazon-corretto /usr/lib/jvm/java-21-amaz
 COPY --from=sonar /etc/pki/ca-trust/extracted/java/cacerts /etc/pki/java/cacerts
 RUN install -d -o node -g node /home/node/.cache/trivy && touch /home/node/.cache/trivy/.keep
 ENV PATH="/opt/sonar-scanner/bin:/opt/semgrep/bin:${PATH}" TRIVY_CACHE_DIR=/home/node/.cache/trivy JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto
+RUN /opt/semgrep/bin/pip install --no-cache-dir --no-deps git-filter-repo==2.47.0 && install -d -m 700 -o node -g node /home/node/cleanup
 COPY backend/src ./src
 USER node
 CMD ["node", "src/worker.js"]

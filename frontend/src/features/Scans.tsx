@@ -7,7 +7,7 @@ import { Badge, Button, DataTable, Empty, ErrorMessage, Loading, PageHeader, Pan
 
 interface Inspection {
   languages: string[]; frameworks: string[]; manifests: string[]; infrastructure: string[]
-  git: boolean; branch?: string; revision?: string; archive: boolean; archiveHelp: string
+  git: boolean; branch?: string; revision?: string; archive: boolean; archiveError?: string; archiveHelp: string
   plan: { tool: string; level: string; reason: string }[]
 }
 
@@ -26,7 +26,8 @@ export default function Scans() {
     refetchOnWindowFocus: true,
   })
   const info = inspection.data
-  const applicable = info?.plan.filter((item) => ['Required', 'Recommended', 'Optional'].includes(item.level)) || []
+  const displayed = info?.plan.filter(item => info.archive || !['image','scout'].includes(item.tool)) || []
+  const applicable = displayed.filter((item) => ['Required', 'Recommended', 'Optional'].includes(item.level)) || []
   const selectedTools = applicable.filter(({ tool, level }) => tools ? tools.includes(tool) : level !== 'Optional').map((item) => item.tool)
   const history = selected ? `?repository=${selected._id}` : ''
   const scans = useQuery({ queryKey: ['scans', history], enabled: !!selected, queryFn: () => api<Scan[]>('/scans' + history), refetchInterval: (query) => query.state.data?.some(scanActive) ? 2000 : false })
@@ -48,12 +49,13 @@ export default function Scans() {
             {info.revision && <p>Branch <strong>{info.branch || 'Detached HEAD'}</strong> · Latest commit <code title={info.revision}>{info.revision.slice(0, 12)}</code></p>}
             {info.git && <p>{selected.kind === 'github' ? 'Each scan fetches the latest pushed commit on this branch.' : 'Each scan reads committed files on this branch. Commit local edits before scanning.'}</p>}
             <p>{[...info.languages, ...info.frameworks, ...info.manifests, ...info.infrastructure, info.git && 'Git', info.archive && 'image.tar'].filter(Boolean).join(' / ') || 'No recognized technologies'}</p>
-            <DataTable columns={['Scanner', 'Applicability', 'Reason']}>{info.plan.map(({ tool, level, reason }) => <tr key={tool}>
+            <DataTable columns={['Scanner', 'Applicability', 'Reason']}>{displayed.map(({ tool, level, reason }) => <tr key={tool}>
               <td><label className="confirm"><input type="checkbox" disabled={!applicable.some((item) => item.tool === tool)} checked={selectedTools.includes(tool)} onChange={(event) => setTools(event.target.checked ? [...selectedTools, tool] : selectedTools.filter((value) => tool !== value))} />{labels[tool]}</label></td>
               <td><Badge>{level}</Badge></td><td>{reason}</td></tr>)}</DataTable>
             <p>Selected checks / {selectedTools.map((tool) => labels[tool]).join(', ') || 'None'}</p>
             {applicable.some((item) => item.level === 'Required' && !selectedTools.includes(item.tool)) && <p>Unselected required checks will leave coverage incomplete.</p>}
-            {!info.archive && <details><summary>How to add an optional container image</summary><p>{info.archiveHelp} Inspect again after adding the file.</p></details>}
+            {info.archiveError && <p role="alert">{info.archiveError}</p>}
+            {!info.archive && <details><summary>Enable optional container checks (Trivy and Docker Scout)</summary><p>{info.archiveHelp} Inspect again after adding the file.</p></details>}
           </>}
         </fieldset>
         {selectedTools.includes('sonarqube') && <p>SonarQube submits the source snapshot to the configured server and waits for analysis to finish.</p>}

@@ -76,6 +76,8 @@ services:
       REDIS_HOST: redis
       SOURCE_DIR: /repositories
       SHIELDOPS_GITHUB_REPOSITORY_ID: ${SHIELDOPS_GITHUB_REPOSITORY_ID:-}
+      SHIELDOPS_GITHUB_PUBLISH_TOKEN: ${SHIELDOPS_GITHUB_PUBLISH_TOKEN:-}
+      SHIELDOPS_GITHUB_PUBLISH_ID: ${SHIELDOPS_GITHUB_PUBLISH_ID:-}
       SHIELDOPS_GITHUB_TOKEN: ${SHIELDOPS_GITHUB_TOKEN:-}
       OPERATOR_EMAIL: ${OPERATOR_EMAIL:-operator@shieldops.local}
       SONAR_OWNER: ${SONAR_OWNER:-}
@@ -90,6 +92,7 @@ services:
       SONAR_PROJECT_KEY: ${SONAR_PROJECT_KEY:-}
       SONAR_REPOSITORY: ${SONAR_REPOSITORY:-}
     volumes:
+      - cleanup-data:/home/node/cleanup
       - trivy-cache:/home/node/.cache/trivy
       - type: bind
         source: ./repositories
@@ -124,3 +127,4 @@ volumes:
   mongo-data: {}
   redis-data: {}
   trivy-cache: {}
+  cleanup-data: {}
