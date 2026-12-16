@@ -15,9 +15,12 @@ export interface Scan {
   tools: string[]; results: { tool: string; status: string; error?: string; count?: number; phase?: string; qualityGate?: string; taskId?: string }[];
 }
 export interface Review {
+  status?: string; approvedAt?: string; createdAt?: string; evidenceScan?: string; currentState?: string;
+  sourceScan?: string; appliedAt?: string;
   fingerprint: string; action: string; reviewer?: string; updatedAt?: string; decision?: string; note: string; expires?: string; verifiedScan?: string; original?: string; proposed?: string;
 }
 export interface ScanDetails extends Omit<Scan, 'repository'> {
+  issues: { fingerprint: string; score: number; reasons: string[]; members: string[]; links: string[] }[]; aiEnabled: boolean;
   repository: Repository; findings: Finding[]; reviews: Review[];
   assessment: { exposure?: { current: number; historical: number; removed: number; unknown: number }; readiness: string; reasons: string[]; summary: { tool: string; status: string; level: string; reason?: string }[]; gate: string; maximumCvss: number | null; counts: Record<string, number> };
 }

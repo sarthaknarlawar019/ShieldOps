@@ -145,3 +145,41 @@ ESLint accepts additional enabled built-in rules with simple severity settings f
 - A developer enters the original and proposed code, reviews the diff and records approval. The developer applies the change in the source repository and queues a verification scan with the same scanner. ShieldOps records verification when a completed result no longer contains that finding. Generate executive, technical or compliance-assessment PDFs from stored scans.
 
 The Compose deployment is intended for a trusted, shared workspace. Workers run as a non-root user with a read-only root and source mount, resource limits, bounded scratch space and fixed scanner arguments. The worker needs network access for public clones and scanner databases. Use an isolated deployment with restricted egress and authenticated data services before onboarding repositories from untrusted tenants. Private GitHub and PR/webhook integration, broad SAST rule packs, automated patch application and distributed multi-tenant scaling are outside this implementation.
+
+## Finding review and optional AI
+
+Use **Vulnerabilities** to review open issues in priority order. Select **View** for scoring reasons and matching observations. Turn off grouping to see every report. The score combines severity, repository policy, available CVSS and exposure evidence, path, image presence, scanner agreement, possible imports and reopened status. It is a ranking heuristic. It does not change policy gates or establish runtime reachability.
+
+Reports with the same CVE, ecosystem, package and version are grouped. Code matches require the same rule, path, location and available revision. Each observation keeps its own approval history. New ESLint scans retain up to 48 hashed package names per file with lint findings. A possible import points to a finding in that file. Check the actual import and version before relying on the link, especially across scans. Up to 20 links are shown per issue.
+
+AI review is optional. Configure a trusted Chat Completions-compatible endpoint that accepts JSON object mode. Set AI_ENDPOINT to the full URL including /v1/chat/completions, AI_MODEL to the model ID and AI_API_KEY if required in .env. For Docker, run:
+
+```sh
+docker compose -f compose.yaml -f compose.ai.yaml up -d --build
+```
+
+The override gives the API outbound network access. Use HTTPS for remote providers and keep keys on the server. Local development reads the same variables when starting the backend. Leave them empty to disable requests.
+
+Open an unresolved non-secret finding and choose **Approve remediation**. Review the original code field and remove sensitive material. Click **Explain finding** with an empty field or **Explain & suggest patch** with code. This sends scanner metadata, rule text, project languages/frameworks, policy threshold and that field to the provider. Scanner text and snippets may contain private information. Only send data your organization permits. Secret findings are excluded.
+
+If the model returns a patch, load the draft to replace the plan and proposed code. Check the before/after diff, edit, confirm and record approval. ShieldOps stores approved snippets in the review. Choose **Reject proposal** to record rejection and replace the previous decision. The latest review for the finding is retained. Approving or rejecting stores the supplied snippets. No model output runs automatically.
+
+### Read the remediation tracker
+
+The dashboard fraction counts verified records out of all tracked findings, including verification requests. For example, 0/3 means none of three tracked records has a confirmed fix. Open **Remediation** for individual statuses and next actions.
+
+- **APPROVED** records the decision. Approval makes no file changes.
+- **APPLIED** records a confirmed write or a developer-reported manual change.
+- **FAILED VERIFICATION** means the original scanner completed a later check and still reported the finding. Review the evidence, correct the source and rescan.
+- **VERIFIED** requires a successful check that marks the fingerprint fixed. A failed or skipped scanner supplies no verification evidence.
+- **AWAITING RESCAN** identifies a verification request for an already fixed finding.
+
+### Apply an approved patch
+
+In Chrome or Edge on localhost or HTTPS, review the visible approved diff, then choose **Apply patch**. Select the correct local checkout and file. ShieldOps checks the reported filename when available and requires one exact match of the approved original text in a UTF-8 file up to 5 MB. Confirm the write. The browser changes only the selected file. It cannot verify which checkout you selected, so check your Git diff. You can also apply manually and record the application. If using GitHub, commit and push to the scanned branch before starting the rescan. Use **Rescan** and follow the verification link. The original scanner must complete successfully and mark the fingerprint fixed. Verification tracks scanner evidence, not the contents of a commit.
+
+### Gemini and repository chat
+
+For Gemini set AI_ENDPOINT=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions and AI_MODEL=gemini-3.5-flash-lite. Put your own key in AI_API_KEY. Check your project's billing and quota in Google AI Studio. Free-tier content may be used for product improvement.
+
+Open **AI assistant** and select a repository. Ask a question or choose **Prioritize issues** or **Generate report**. Download reports as plain text. The server checks ownership and aggregates the latest successful result per scanner. The latest finished scan and its coverage are shown separately. AI receives issue totals and up to 50 ranked summaries including an optional focused issue. Credential findings supply only classification, severity and exposure context. Chat includes up to four previous turns in the current view. Switching repositories or leaving clears the visible conversation. Only send material you are allowed to share with the provider.

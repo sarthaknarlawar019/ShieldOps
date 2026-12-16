@@ -1,3 +1,6 @@
+import { mountAssistant } from './assistant.js'
+import { rateLimit } from 'express-rate-limit'
+import { analyze, issues, modelFailure } from './intelligence.js'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
@@ -6,7 +9,7 @@ import { z } from 'zod'
 import { mountAuth } from './auth.js'
 import { config, connectDatabase } from './config.js'
 import { assess, describeImageOverlap, severities, tools } from './findings.js'
-import { overview, scanSummary, currentFindings, counts } from './metrics.js'
+import { overview, scanSummary, currentFindings, counts, remediationState } from './metrics.js'
 import { initializeRepositories, Report, Repository, Review, Scan, User } from './models.js'
 import { dependencyHealth, inspectRepository, jobOptions, reportQueue, scanQueue } from './queue.js'
 import { reportFormats } from './report.js'
@@ -146,18 +149,25 @@ api.post('/scans/:id/cancel', async (req, res) => {
   res.json(scan)
 })
 
-function reviewData(observations, reviews) {
+function reviewData(observations, reviews, threshold, current = observations) {
+  const latest = new Map(current.map(finding => [finding.fingerprint, finding]))
   const findingsById = new Map(observations.map((finding) => [finding.fingerprint, finding]))
   const relevant = reviews.filter((review) => findingsById.has(review.fingerprint))
     .map((review) => findingsById.get(review.fingerprint).scanner === 'gitleaks' ? publicSecretReview(review) : review)
-  const findings = observations.map(({ sourceKey: _sourceKey, ...finding }) => finding.scanner === 'gitleaks' ? { ...publicSecretFinding(finding), scanId: finding.scanId, scannedRevision: finding.scannedRevision } : finding)
-  return { findings: describeImageOverlap(findings), reviews: relevant }
+    .map(review => {
+      if (review.action !== 'approve') return review
+      const item = latest.get(review.fingerprint)
+      return { ...review, status: remediationState(review, item), evidenceScan: item?.scanId, currentState: item?.state }
+    })
+  const groups = issues(observations, threshold)
+  const findings = observations.map(({ sourceKey: _sourceKey, imports: _imports, ...finding }) => finding.scanner === 'gitleaks' ? { ...publicSecretFinding(finding), scanId: finding.scanId, scannedRevision: finding.scannedRevision } : finding)
+  return { issues: groups, aiEnabled: Boolean(process.env.AI_ENDPOINT && process.env.AI_MODEL), findings: describeImageOverlap(findings), reviews: relevant }
 }
 
 api.get('/repositories/:id/findings', async (req, res) => {
   const repository = await Repository.findOne({ _id: req.params.id, ...res.locals.ownership }).lean().orFail()
   const [groups, reviews] = await Promise.all([currentFindings([repository._id]), Review.find({ repository: repository._id }).lean()])
-  res.json({ repository, ...reviewData(groups.get(String(repository._id)), reviews) })
+  res.json({ repository, ...reviewData(groups.get(String(repository._id)), reviews, repository.threshold) })
 })
 
 api.get('/scans/:id', async (req, res) => {
@@ -165,7 +175,7 @@ api.get('/scans/:id', async (req, res) => {
   const [repository, reviews] = await Promise.all([Repository.findOne({ _id: scan.repository, ...res.locals.ownership }).lean().orFail(), Review.find({ repository: scan.repository }).lean()])
   const current = (await currentFindings([scan.repository])).get(String(scan.repository))
   const assessment = { ...assess(scan.findings, repository.threshold), ...scanSummary(scan, repository.threshold, reviews, current) }
-  res.json({ ...scan, ...reviewData(scan.findings, reviews), repository, assessment })
+  res.json({ ...scan, ...reviewData(scan.findings, reviews, repository.threshold, current), repository, assessment })
 })
 
 api.get('/scans/:id/sbom', async (req, res) => {
@@ -174,19 +184,39 @@ api.get('/scans/:id/sbom', async (req, res) => {
   res.json(scan.sbom)
 })
 
+const modelLimit = rateLimit({
+  windowMs: 60000, limit: 8, keyGenerator: (_req, res) => String(res.locals.account),
+  message: { error: 'AI request limit reached. Try again in a minute.' },
+})
+mountAssistant(api, modelLimit)
+api.post('/scans/:id/findings/:fingerprint/analysis', modelLimit, async (req, res) => {
+  if (!process.env.AI_ENDPOINT || !process.env.AI_MODEL) return res.status(503).json({ error: 'AI is disabled.' })
+  const { code } = z.object({ code: z.string().max(6000) }).strict().parse(req.body)
+  const scan = await Scan.findOne({ _id: req.params.id, repository: res.locals.scope, status: { $in: ['completed', 'partial'] } }).select('+findings').lean().orFail()
+  const finding = scan.findings.find(f => f.fingerprint === req.params.fingerprint)
+  if (!finding || finding.scanner === 'gitleaks' || finding.category === 'secret' || finding.state === 'fixed') {
+    return res.status(400).json({ error: 'Select an open non-secret finding.' })
+  }
+  const repository = await Repository.findOne({ _id: scan.repository, ...res.locals.ownership }).lean().orFail()
+  try {
+    res.set('Cache-Control', 'no-store').json(await analyze(finding, scan.inventory, repository.threshold, code))
+  } catch (error) { modelFailure(res, error) }
+})
+
 api.put('/scans/:id/findings/:fingerprint/review', async (req, res) => {
   const input = z.discriminatedUnion('action', [
     z.object({ action: z.literal('verify') }),
     z.object({ action: z.literal('triage'), decision: z.enum(['open', 'closed']) }),
     z.object({ action: z.literal('accept'), note: text(2000), expires: z.iso.datetime() }),
-    z.object({ action: z.literal('approve'), note: text(2000), original: z.string().max(6000), proposed: z.string().max(6000) }),
+    z.object({ action: z.enum(['prepare', 'applied']), version: z.iso.datetime() }),
+    z.object({ action: z.enum(['approve', 'reject']), note: text(2000), original: z.string().max(6000), proposed: z.string().max(6000) }),
   ]).parse(req.body)
   if (input.action === 'accept' && Date.parse(input.expires) <= Date.now()) return res.status(400).json({ error: 'Choose a future expiration date' })
   const { repository } = await Scan.findOne({ _id: req.params.id, repository: res.locals.scope }).select('repository').lean().orFail()
   return withRepositoryWrite(repository, async () => {
     const scan = await Scan.findOne({ _id: req.params.id, repository: res.locals.scope }).select('+findings').lean().orFail()
     if (!await Repository.exists({ _id: repository, ...res.locals.ownership, deletingAt: null })) return res.status(409).json({ error: 'Repository is pending deletion' })
-    const finding = scan.findings.find((item) => item.fingerprint === req.params.fingerprint && (input.action === 'triage' || (input.action === 'verify') === (item.state === 'fixed')))
+    const finding = scan.findings.find((item) => item.fingerprint === req.params.fingerprint && (['triage', 'applied'].includes(input.action) || (input.action === 'verify') === (item.state === 'fixed')))
     if (!finding) return res.status(404).json({ error: 'Active finding not found' })
     if (input.action === 'verify') {
       const latest = (await currentFindings([repository])).get(String(repository))
@@ -199,19 +229,32 @@ api.put('/scans/:id/findings/:fingerprint/review', async (req, res) => {
       }, { upsert: true, returnDocument: 'after' })
       return res.json(finding.scanner === 'gitleaks' ? publicSecretReview(review) : review)
     }
+    if (['reject', 'prepare', 'applied'].includes(input.action) && (finding.scanner === 'gitleaks' || finding.category === 'secret')) {
+      return res.status(400).json({ error: 'Credential findings do not support code patches.' })
+    }
     if (input.action !== 'triage' && finding.scanner === 'gitleaks' && !secretReviewNotes[input.action].includes(input.note)) {
       return res.status(400).json({ error: 'Choose one of the predefined secret remediation or risk reasons' })
     }
     if (input.action === 'approve' && finding.category === 'secret' && (input.original || input.proposed)) return res.status(400).json({ error: 'Secret findings cannot store code snippets' })
     if (input.action === 'approve' && finding.category !== 'secret' && input.original === input.proposed) return res.status(400).json({ error: 'Proposed code must differ' })
-    if (input.action !== 'triage') {
+    if (!['triage','applied'].includes(input.action)) {
       const latest = (await currentFindings([repository])).get(String(repository))
       if (!latest.some((item) => item.fingerprint === finding.fingerprint && item.state !== 'fixed')) {
         return res.status(409).json({ error: 'This finding has already been resolved. Review the current results.' })
       }
     }
-    const review = await Review.findOneAndUpdate({ repository: scan.repository, fingerprint: finding.fingerprint, action: input.action }, {
-      $set: { ...input, reviewer: res.locals.email }, $unset: { verifiedScan: 1 },
+    const identity = { repository: scan.repository, fingerprint: finding.fingerprint }
+    if (['prepare', 'applied'].includes(input.action)) {
+      const filter = { ...identity, action: 'approve', $or: [{ sourceScan: scan._id }, { sourceScan: null }], updatedAt: new Date(input.version), appliedAt: null, verifiedScan: null }
+      const approval = input.action === 'prepare'
+        ? await Review.findOne(filter).lean()
+        : await Review.findOneAndUpdate(filter, { $set: { appliedAt: new Date(), sourceScan: scan._id } }, { returnDocument: 'after' })
+      if (!approval) return res.status(409).json({ error: 'Approval changed or is no longer available. Refresh the review.' })
+      return res.set('Cache-Control', 'no-store').json(approval)
+    }
+    const patch = ['approve', 'reject'].includes(input.action)
+    const review = await Review.findOneAndUpdate({ ...identity, action: patch ? { $in: ['approve', 'reject'] } : input.action }, {
+      $set: { ...input, reviewer: res.locals.email, sourceScan: scan._id, ...(input.action === 'approve' && { approvedAt: new Date() }) }, $unset: { verifiedScan: 1, appliedAt: 1 },
     }, { upsert: true, returnDocument: 'after' })
     res.json(finding.scanner === 'gitleaks' ? publicSecretReview(review) : review)
   })

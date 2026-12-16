@@ -15,14 +15,14 @@ export async function currentFindings(ids) {
     { $match: { 'results.status': { $in: successfulChecks }, 'results.tool': { $ne: 'sbom' } } },
     { $group: { _id: { repository: '$repository', tool: '$results.tool' }, scan: { $first: '$_id' } } },
   ])
-  const scans = await Scan.find({ repository: { $in: ids }, _id: { $in: latest.map((item) => item.scan) } }).select('findings revision').lean()
+  const scans = await Scan.find({ repository: { $in: ids }, _id: { $in: latest.map((item) => item.scan) } }).select('findings revision createdAt').lean()
   const byId = new Map(scans.map((scan) => [String(scan._id), scan]))
   const groups = new Map(ids.map((id) => [String(id), []]))
   for (const { _id, scan } of latest) {
     const snapshot = byId.get(String(scan))
     const rows = snapshot?.findings || []
     for (const row of rows) {
-      if (row.scanner === _id.tool) groups.get(String(_id.repository)).push({ ...row, scanId: scan, scannedRevision: snapshot.revision })
+      if (row.scanner === _id.tool) groups.get(String(_id.repository)).push({ ...row, scanId: scan, scanStartedAt: snapshot.createdAt, scannedRevision: snapshot.revision })
     }
   }
   return groups
@@ -32,6 +32,17 @@ export function counts(findings) {
   const { HIGH: high, CRITICAL: critical } = assess(findings.filter(item => !historicalSecret(item)), 'HIGH').counts
   const historical = findings.filter(item => historicalSecret(item) && item.state !== 'fixed').length
   return { high, critical, ...(historical && { historical }) }
+}
+
+// Only the latest successful result for the original scanner supplies evidence.
+export function remediationState(review, current) {
+  if (review.verifiedScan && current?.state === 'fixed') return 'VERIFIED'
+  if (review.appliedAt) {
+    if (current && current.scanStartedAt > review.appliedAt && current.state !== 'fixed') return 'FAILED VERIFICATION'
+    return 'APPLIED'
+  }
+  if (review.note === 'Verify recorded fix on next rescan' && !review.sourceScan) return 'AWAITING RESCAN'
+  return 'APPROVED'
 }
 
 export function progress(findings, reviews) {
@@ -63,16 +74,23 @@ async function recentTrend(repository) {
 export async function overview(ids) {
   const repository = { $in: ids }
   const [groups, reviews, scans, trend] = await Promise.all([
-    currentFindings(ids), Review.find({ repository, action: 'approve' }).select('repository fingerprint action verifiedScan').lean(),
+    currentFindings(ids), Review.find({ repository, action: 'approve' }).select('repository fingerprint action verifiedScan appliedAt sourceScan note').lean(),
     Scan.countDocuments({ repository }),
     recentTrend(repository),
   ])
+  const tracked = []
   const totals = { historical: 0, high: 0, critical: 0, fixed: 0, verified: 0, pending: 0 }
   for (const [id, findings] of groups) {
-    const values = { ...counts(findings), ...progress(findings, reviews.filter((item) => String(item.repository) === id)) }
+    const approvals = reviews.filter(item => String(item.repository) === id)
+    const byId = new Map(findings.map(item => [item.fingerprint, item]))
+    for (const review of approvals) {
+      const finding = byId.get(review.fingerprint)
+      if (finding) tracked.push({ repository: id, fingerprint: review.fingerprint, scanner: finding.scanner, status: remediationState(review, finding) })
+    }
+    const values = { ...counts(findings), ...progress(findings, approvals) }
     for (const key of Object.keys(totals)) totals[key] += values[key] || 0
   }
-  return { ...totals, active: totals.high + totals.critical, repositories: ids.length, scans, trend }
+  return { ...totals, tracked, active: totals.high + totals.critical, repositories: ids.length, scans, trend }
 }
 
 export function scanSummary(scan, threshold, reviews, current = scan.findings) {

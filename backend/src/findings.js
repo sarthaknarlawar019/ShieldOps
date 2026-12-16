@@ -42,6 +42,20 @@ function sourceKey(value) {
   return value?.trim() ? createHash('sha256').update(value.trim()).digest('hex') : undefined
 }
 
+export function packageKey(name) {
+  return sourceKey(name)?.slice(0, 24)
+}
+
+// Retain only bounded import digests from files already in the ESLint report.
+function importKeys(source = '') {
+  const keys = new Set()
+  for (const [, name] of source.matchAll(/(?:\bfrom\s+|\bimport\s*|\brequire\s*\(\s*)['"]((?:@[\w.-]+\/)?[\w-][\w.-]*)(?:\/[^'"]*)?['"]/g)) {
+    keys.add(packageKey(name))
+    if (keys.size === 48) break
+  }
+  return [...keys]
+}
+
 function normalize(scanner, item) {
   const path = location(item.path);
   const rule = clip(item.rule, 220);
@@ -58,6 +72,7 @@ function normalize(scanner, item) {
   return {
     fingerprint,
     ...(scanner === 'gitleaks' && { exposure: item.exposure }),
+    ...(item.imports?.length && { imports: item.imports }),
     ...(item.sourceKey && { sourceKey: item.sourceKey }),
     scanner,
     rule,
@@ -82,6 +97,8 @@ function normalize(scanner, item) {
       packageEcosystem: clip(item.packageEcosystem, 32) || undefined,
     }),
     ...(scanner === "gitleaks" && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(item.commit || "") ? { commit: item.commit } : {}),
+    ...(item.vector?.includes('/AV:N/') && { networkVector: true }),
+    ...(item.vector?.includes('/PR:N/') && { noPrivileges: true }),
     score:
       typeof item.score === "number" && item.score >= 0 && item.score <= 10
         ? item.score
@@ -97,7 +114,8 @@ export function parseFindings(scanner, data) {
         file.messages.some(message => message.fatal || !Number.isSafeInteger(message.line) || message.line < 1 || !message.ruleId || ![1, 2].includes(message.severity)))) throw new Error("Invalid ESLint report")
       items = data.flatMap((file) => {
         const lines = file.source?.split(/\r?\n/)
-        return file.messages.map((message) => ({
+        return file.messages.map((message, index) => ({
+          imports: index === 0 ? importKeys(file.source) : undefined,
           category: "code-quality",
           sourceKey: sourceKey(lines?.[message.line - 1]),
           rule: message.ruleId || "parse-error",
@@ -179,6 +197,7 @@ export function parseFindings(scanner, data) {
           severity: item.Severity,
           title: item.Title,
           explanation: item.Description || item.Message,
+          vector: item.CVSS?.[item.SeveritySource]?.V3Vector ?? item.CVSS?.nvd?.V3Vector,
           score:
             item.CVSS?.[item.SeveritySource]?.V3Score ??
             item.CVSS?.nvd?.V3Score,

@@ -43,9 +43,9 @@ export function publicSecretFinding(finding) {
 }
 
 export function publicSecretReview(review) {
-  const { fingerprint, action, decision, reviewer, expires, verifiedScan, updatedAt, note } = review
+  const { fingerprint, action, decision, reviewer, expires, verifiedScan, approvedAt, createdAt, updatedAt, note } = review
   return {
-    fingerprint, action, decision, reviewer, expires, verifiedScan, updatedAt,
+    fingerprint, action, decision, reviewer, expires, verifiedScan, approvedAt, createdAt, updatedAt,
     note: action === 'accept' && note === 'Credential is a test value' ? 'Credential is a non-production value' : secretReviewNotes[action]?.includes(note) ? note : 'Recorded review',
   }
 }

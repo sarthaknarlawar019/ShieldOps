@@ -11,7 +11,7 @@ export default function Reports() {
   const generate = useMutation({ mutationFn: (data: Record<string, FormDataEntryValue>) => api('/reports', 'POST', data), onSuccess: () => client.invalidateQueries({ queryKey: ['reports'] }) })
   const available = scans.data?.filter((scan) => ['completed', 'partial', 'failed'].includes(scan.status))
   return <>
-    <PageHeader title="Security reports" description="Generate PDF reports from stored scan results." />
+    <PageHeader title="Security reports" description="Generate PDF reports from stored scan results."><Link className="button secondary" to="/assistant?mode=report">AI security report</Link></PageHeader>
     <ErrorMessage error={scans.error || reports.error} />
     <Panel title="Generate report">{scans.isPending ? <Loading /> : available?.length ? <form className="inline-form" onSubmit={(event) => { event.preventDefault(); generate.mutate(Object.fromEntries(new FormData(event.currentTarget))) }}>
       <label>Scan<select name="scan">{available.map((scan) => <option value={scan._id} key={scan._id}>{shortDate(scan.createdAt)} · {scan._id.slice(-8)}{scan.revision && ' · ' + scan.revision.slice(0, 12)}</option>)}</select></label>

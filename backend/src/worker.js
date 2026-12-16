@@ -98,7 +98,13 @@ async function runScan(job) {
       const kept = await Scan.updateOne(filter, { revision, inventory, findings, sbom, results, status, progress: 100 })
       if (!kept.modifiedCount) return
       const fixed = findings.filter((finding) => finding.state === 'fixed').map((finding) => finding.fingerprint)
-      await Review.updateMany({ repository: scan.repository, action: 'approve', updatedAt: { $lte: scan.createdAt }, verifiedScan: { $exists: false }, fingerprint: { $in: fixed } }, { verifiedScan: scan.id })
+      await Review.updateMany({
+        repository: scan.repository, action: 'approve', updatedAt: { $lte: scan.createdAt },
+        verifiedScan: { $exists: false }, fingerprint: { $in: fixed },
+        // Code approvals need a recorded application. Credential plans and
+        // verification-only requests have no source patch to apply.
+        $or: [{ appliedAt: { $lt: scan.createdAt } }, { original: { $in: [null, ''] }, proposed: { $in: [null, ''] } }],
+      }, { verifiedScan: scan.id })
       const reopened = findings.filter((finding) => finding.state !== 'fixed').map((finding) => finding.fingerprint)
       await Review.updateMany({ repository: scan.repository, action: 'approve', fingerprint: { $in: reopened } }, { $unset: { verifiedScan: 1 } })
     })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { recommendations } from '../src/inspection.js'
-import { counts, progress, scanSummary } from '../src/metrics.js'
+import { counts, progress, scanSummary, remediationState } from '../src/metrics.js'
 
 const repo = { source: 'fixture', owner: 'owner@example.org' }
 const inventory = { languages: [], infrastructure: [], manifests: [], files: 1, git: false, archive: false }
@@ -50,4 +50,16 @@ test('fixed, verified and reopened fingerprints have distinct counts', () => {
   assert.deepEqual(progress([fixed], []), { fixed: 1, pending: 0, verified: 0 })
   assert.deepEqual(progress([fixed, fixed], [review]), { fixed: 0, pending: 0, verified: 1 })
   assert.deepEqual(progress([{ ...open, state: 'reopened' }], [review]), { fixed: 0, pending: 1, verified: 0 })
+})
+
+test('approval, application and successful scanner evidence have distinct states', () => {
+  const after = { scanStartedAt: new Date(3000), state: 'unchanged' }
+  const patch = { appliedAt: new Date(2000) }
+  assert.equal(remediationState({}, after), 'APPROVED')
+  assert.equal(remediationState(patch, undefined), 'APPLIED')
+  assert.equal(remediationState(patch, { ...after, scanStartedAt: new Date(1000) }), 'APPLIED')
+  assert.equal(remediationState(patch, after), 'FAILED VERIFICATION')
+  assert.equal(remediationState(patch, { ...after, state: 'fixed' }), 'APPLIED')
+  assert.equal(remediationState({ ...patch, verifiedScan: 'id' }, { ...after, state: 'fixed' }), 'VERIFIED')
+  assert.equal(remediationState({ ...patch, verifiedScan: 'id' }, after), 'FAILED VERIFICATION')
 })

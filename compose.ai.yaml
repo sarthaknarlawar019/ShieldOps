@@ -1,0 +1,8 @@
+services:
+  api:
+    environment:
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      AI_ENDPOINT: ${AI_ENDPOINT:?Set the full chat completions URL}
+      AI_MODEL: ${AI_MODEL:?Set the model name}
+      AI_API_KEY: ${AI_API_KEY:?Set your Gemini API key}
+    networks: [egress]

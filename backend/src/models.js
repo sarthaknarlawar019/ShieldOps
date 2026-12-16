@@ -67,7 +67,7 @@ const reviewSchema = new Schema({
   repository: { type: ObjectId, required: true },
   fingerprint: { type: String, required: true },
   action: { type: String, required: true },
-  reviewer: String, decision: String, note: String, expires: Date, original: String, proposed: String, verifiedScan: ObjectId,
+  reviewer: String, decision: String, note: String, expires: Date, original: String, proposed: String, verifiedScan: ObjectId, approvedAt: Date, appliedAt: Date, sourceScan: ObjectId,
 }, options)
 reviewSchema.index({ repository: 1, fingerprint: 1, action: 1 }, { unique: true })
 export const Review = model('Review', reviewSchema)

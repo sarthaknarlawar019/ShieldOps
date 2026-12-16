@@ -65,9 +65,17 @@ try {
   assert.equal(finding.line, 1)
   assert.equal(finding.state, 'new')
   assert.equal((await (await request(`/api/scans/${first._id}/sbom`)).json()).bomFormat, 'CycloneDX')
-  await request(`/api/scans/${first._id}/findings/${finding.fingerprint}/review`, 'PUT', {
+  const review = `/api/scans/${first._id}/findings/${finding.fingerprint}/review`
+  const approval = await (await request(review, 'PUT', {
     action: 'approve', note: 'Remove debugger from the fixture', original: 'debugger;', proposed: '',
-  })
+  })).json()
+  await writeFile(file, 'export const ready = true;\n')
+  const beforeApplication = await scan(['eslint'])
+  assert.equal(beforeApplication.reviews.find(item => item.fingerprint === finding.fingerprint).status, 'APPROVED')
+  await request(review, 'PUT', { action: 'applied', version: approval.updatedAt })
+  await writeFile(file, 'debugger;\nexport const ready = true;\n')
+  const unresolved = await scan(['eslint'])
+  assert.equal(unresolved.reviews.find(item => item.fingerprint === finding.fingerprint).status, 'FAILED VERIFICATION')
   await writeFile(file, 'export const ready = true;\n')
   const verification = await scan(['eslint'])
   assert.equal(verification.findings.find((item) => item.fingerprint === finding.fingerprint)?.state, 'fixed')
